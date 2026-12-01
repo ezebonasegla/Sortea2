@@ -60,6 +60,9 @@
     const m = String(label).match(/^(.*?)\s*\(([^)]*)\)\s*$/);
     return m ? { name: m[1], tag: m[2] } : { name: String(label), tag: '' };
   };
+  /** Color de la escala verde → rojo para el número del club (t: 0 = mejor, 1 = peor). */
+  const numHue = (t) => 120 * (1 - clamp(t, 0, 1));
+
   /** Nombre corto para la cancha: sin palabras de relleno ("City", "United"...). */
   const shortName = (name) => {
     const words = name.split(/\s+/);
@@ -1367,11 +1370,25 @@
       }
         return;
       }
+      // rango de números de los clubes, para la escala de color
+      const nums = this.slots.map((sl) => parseFloat(splitLabel(sl.label).tag)).filter((v) => Number.isFinite(v));
+      const nMin = nums.length ? Math.min(...nums) : 0;
+      const nMax = nums.length ? Math.max(...nums) : 1;
+      const tOf = (tag) => {
+        const v = parseFloat(tag);
+        if (!Number.isFinite(v)) return null;
+        return nMax > nMin ? (v - nMin) / (nMax - nMin) : 0;
+      };
       for (const sl of this.slots) {
         const w = sl.x1 - sl.x0;
-        // red del arco
+        const tScale = tOf(splitLabel(sl.label).tag);
+        // red del arco, teñida de verde a rojo según el número del club
         ctx.fillStyle = T.net;
         ctx.fillRect(sl.x0, top, w, h + 8);
+        if (tScale != null) {
+          ctx.fillStyle = `hsla(${numHue(tScale)}, 80%, 42%, 0.62)`;
+          ctx.fillRect(sl.x0, top, w, h + 8);
+        }
         ctx.save();
         ctx.beginPath();
         ctx.rect(sl.x0, top, w, h + 8);
@@ -1398,26 +1415,39 @@
           global.Sortea2Crests.drawCrest(ctx, sl.crest, cx, crestY, cw);
           ctx.restore();
         }
+        // número del club (lo que va entre paréntesis): grande, abajo, como un dorsal
+        const numH = tag ? clamp(Math.round(w * 0.62), 30, 42) : 0;
+        const bottom = tag ? this.floorY - 6 - numH : this.floorY;
         if (tag) {
           ctx.save();
-          ctx.font = `900 13px ${T.display}`;
-          const tw = Math.max(18, ctx.measureText(tag).width + 8);
-          const tx = Math.min(cx + cw / 2 - 2, sl.x1 - tw / 2 - 2);
-          roundRect(ctx, tx - tw / 2, top + 8, tw, 16, 4);
-          ctx.fillStyle = T.yellow;
+          const bx = sl.x0 + 4;
+          const bw = w - 8;
+          roundRect(ctx, bx, bottom, bw, numH, 7);
+          const tNum = tOf(tag);
+          ctx.fillStyle = tNum == null ? T.yellow : `hsl(${numHue(tNum)}, 85%, 46%)`;
           ctx.fill();
           ctx.strokeStyle = T.ink;
-          ctx.lineWidth = 1.5;
+          ctx.lineWidth = 2.5;
           ctx.stroke();
-          ctx.fillStyle = T.ink;
+          let fs = Math.round(numH * 0.86);
+          ctx.font = `900 ${fs}px ${T.display}`;
+          while (fs > 12 && ctx.measureText(tag).width > bw - 6) {
+            fs--;
+            ctx.font = `900 ${fs}px ${T.display}`;
+          }
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(tag, tx, top + 16.5);
+          ctx.lineWidth = 4;
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = T.ink;
+          ctx.strokeText(tag, cx, bottom + numH / 2 + 1);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(tag, cx, bottom + numH / 2 + 1);
           ctx.restore();
         }
         const goals = this.goals && this.goals.get(sl.id);
         if (goals && goals.length) {
-          this._renderGoal(ctx, sl, goals, crestY + cw * 0.6 + 6);
+          this._renderGoal(ctx, sl, goals, crestY + cw * 0.6 + 6, bottom);
           continue;
         }
         ctx.save();
@@ -1427,23 +1457,18 @@
         if (w >= 90) {
           ctx.textAlign = 'center';
           ctx.font = `800 24px ${T.display}`;
-          ctx.fillText(fitText(ctx, name, w - 10), cx, (textTop + this.floorY) / 2);
-          if (sl.sealed) {
-            ctx.font = `800 13px ${T.display}`;
-            ctx.fillStyle = T.red;
-            ctx.fillText('CERRADO', cx, this.floorY - 12);
-          }
+          ctx.fillText(fitText(ctx, name, w - 10), cx, (textTop + bottom) / 2);
         } else {
           // el nombre entra completo: achica la letra antes de cortarlo
           const label = shortName(name);
-          const room = this.floorY - 8 - textTop;
+          const room = bottom - 8 - textTop;
           let fs = clamp(Math.round(w * 0.4), 16, 24);
           ctx.font = `800 ${fs}px ${T.display}`;
           while (fs > 15 && ctx.measureText(label).width > room) {
             fs--;
             ctx.font = `800 ${fs}px ${T.display}`;
           }
-          ctx.translate(cx, this.floorY - 8);
+          ctx.translate(cx, bottom - 8);
           ctx.rotate(-Math.PI / 2);
           ctx.textAlign = 'left';
           ctx.fillText(fitText(ctx, label, room), 0, 1);
@@ -1471,12 +1496,12 @@
     }
 
     /** Gol permanente: la pelota queda en el arco con el nombre de quien la pateó. */
-    _renderGoal(ctx, sl, goals, textTop) {
+    _renderGoal(ctx, sl, goals, textTop, bottom = this.floorY) {
       const g = goals[goals.length - 1];
       const w = sl.x1 - sl.x0;
       const cx = (sl.x0 + sl.x1) / 2;
       const r = Math.min(13, w / 2 - 8);
-      const by = this.floorY - r - 6;
+      const by = bottom - r - 7;
       // pelota
       ctx.fillStyle = g.color || '#fff';
       ctx.strokeStyle = T.ink;
