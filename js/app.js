@@ -160,7 +160,7 @@
     $('[data-action="bulk"]', card).addEventListener('click', () => openBulk(kind));
     $('[data-action="clear"]', card).addEventListener('click', () => {
       if (!state[kind].length) return;
-      if (!confirm(`¿Borrar todas las ${kind === 'a' ? 'pelotitas (A)' : 'casillas (B)'}?`)) return;
+      if (!armed(`clear-${kind}`, `Hacé clic de nuevo para borrar todas las ${kind === 'a' ? 'pelotitas' : 'casillas'}`)) return;
       state[kind] = [];
       save();
       renderLists();
@@ -435,7 +435,7 @@
     URL.revokeObjectURL(a.href);
   });
   $('#btn-clear-history').addEventListener('click', () => {
-    if (!state.history.length || !confirm('¿Limpiar el historial?')) return;
+    if (!state.history.length || !armed('clear-history', 'Hacé clic de nuevo para limpiar el historial')) return;
     state.history = [];
     state.round = 0;
     save();
@@ -494,6 +494,22 @@
   });
 
   /* ------------------------------------------------------------ utilidades */
+
+  // Confirmación por doble clic (funciona también donde confirm() está bloqueado)
+  let armedKey = null;
+  let armedTimer;
+  function armed(key, msg) {
+    if (armedKey === key) {
+      armedKey = null;
+      clearTimeout(armedTimer);
+      return true;
+    }
+    armedKey = key;
+    clearTimeout(armedTimer);
+    armedTimer = setTimeout(() => { armedKey = null; }, 3000);
+    toast(msg);
+    return false;
+  }
 
   let toastTimer;
   function toast(msg) {
