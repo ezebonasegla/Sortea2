@@ -616,3 +616,18 @@ input[type=range] { width: 100%; accent-color: var(--grass); height: 26px; }
 .history .pair .crest { margin-right: -2px; }
 .crest-img { display: inline-block; flex-shrink: 0; filter: drop-shadow(0 1px 1px rgba(0,0,0,.35)); }
 .combo-slot:has(.crest-img) { background: transparent; border: 0; padding: 0; min-width: 0; height: auto; }
+.btn-shuffle { height: 56px; font-size: 18px; }
+@media (max-width: 900px) { .btn-shuffle { flex: 1; height: 52px; font-size: 16px; padding: 0 10px; } }
+
+/* tarjeta al señalar un arco */
+.slot-tip {
+  position: fixed; z-index: 45; pointer-events: none;
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 14px 10px 10px; border-radius: 12px;
+  background: #fff; color: var(--ink); border: 3px solid var(--ink);
+  box-shadow: 0 10px 30px rgba(0,0,0,.45);
+  max-width: 320px;
+}
+.slot-tip strong { display: block; font-family: var(--display); font-weight: 900; font-size: 24px; line-height: 1; text-transform: uppercase; }
+.slot-tip span { display: block; font-size: 13px; color: var(--muted); margin-top: 3px; }
+.slot-tip em { color: var(--red); font-style: normal; font-weight: 700; }

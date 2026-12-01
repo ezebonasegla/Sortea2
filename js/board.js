@@ -17,7 +17,7 @@
   const DT = 1 / 240;          // paso fijo de simulación
   const GRAVITY = 1500;        // px/s² en coordenadas lógicas
   const MAX_SPEED = 2300;
-  const SLOT_H = 160;
+  const SLOT_H = 200;
   const SLOT_MIN_W = 48;
   const BALL_R = 12;
   const ROW_GAP = 30;          // grilla de puntitos densa
@@ -124,6 +124,28 @@
         this._frame = this._frame.bind(this);
         if (global.ResizeObserver) new ResizeObserver(this._resize).observe(this.canvas.parentElement);
         global.addEventListener('resize', this._resize);
+        this.onHover = opts.onHover || (() => {});
+        this.hoverSlot = null;
+        const hover = (e) => {
+          const r = this.canvas.getBoundingClientRect();
+          const x = (e.clientX - r.left - this.ox) / this.scale;
+          const y = (e.clientY - r.top - this.oy) / this.scale;
+          let sl = null;
+          if (y > this.dividerTop - 10 && y < this.floorY + 8 && x >= 0 && x <= this.W && this.slots.length) {
+            sl = this.slots[clamp(Math.floor(x / this.slotW), 0, this.slots.length - 1)];
+          }
+          if (sl !== this.hoverSlot) {
+            this.hoverSlot = sl;
+            this.canvas.style.cursor = sl ? 'help' : '';
+          }
+          this.onHover(sl, e.clientX, e.clientY);
+        };
+        this.canvas.addEventListener('pointermove', hover);
+        this.canvas.addEventListener('pointerdown', hover);
+        this.canvas.addEventListener('pointerleave', () => {
+          this.hoverSlot = null;
+          this.onHover(null);
+        });
         this._resize();
         requestAnimationFrame(this._frame);
       }
@@ -158,10 +180,11 @@
       this.dividerTop = this.floorY - SLOT_H;
       this.slotW = W / n;
       this.crowdH = 46;
-      this.bumperY = [this.crowdH + 88, this.crowdH + 136];
-      this.spinnerY = this.bumperY[1] + 24 + 52 + 34;
-      this.sliderY = this.spinnerY + 52 + 42;
-      this.pegTop = this.sliderY + 44;
+      // zona de arriba compacta: deja más alto para los arcos y los puntitos
+      this.bumperY = [this.crowdH + 70, this.crowdH + 114];
+      this.spinnerY = this.bumperY[1] + 24 + 48 + 26;
+      this.sliderY = this.spinnerY + 48 + 36;
+      this.pegTop = this.sliderY + 38;
       this.pegBottom = this.dividerTop - 48;
       this.cannon.x = W - 36;
       this.cannon.y = this.crowdH + 118;
@@ -207,7 +230,7 @@
       const ns = Math.max(2, Math.round(W / 300));
       this.spinners = [];
       for (let i = 0; i < ns; i++) {
-        this.spinners.push({ cx: (W * (i + 0.5)) / ns, cy: this.spinnerY, len: 92, angle: rand() * Math.PI, omega: 2.3, r: 6 });
+        this.spinners.push({ cx: (W * (i + 0.5)) / ns, cy: this.spinnerY, len: 84, angle: rand() * Math.PI, omega: 2.3, r: 6 });
       }
 
       this.basePegs = [];
@@ -1141,7 +1164,7 @@
         const cx = (sl.x0 + sl.x1) / 2;
         const { name, tag } = splitLabel(sl.label);
         // escudo arriba del arco
-        const cw = clamp(w - 16, 24, w >= 90 ? 46 : 36);
+        const cw = clamp(w - 10, 24, w >= 90 ? 60 : 54);
         const crestY = top + 14 + cw * 0.6;
         if (sl.crest && global.Sortea2Crests) {
           ctx.save();
@@ -1172,7 +1195,7 @@
         const textTop = crestY + cw * 0.6 + 6;
         if (w >= 90) {
           ctx.textAlign = 'center';
-          ctx.font = `800 20px ${T.display}`;
+          ctx.font = `800 24px ${T.display}`;
           ctx.fillText(fitText(ctx, name, w - 10), cx, (textTop + this.floorY) / 2);
           if (sl.sealed) {
             ctx.font = `800 13px ${T.display}`;
@@ -1180,12 +1203,29 @@
             ctx.fillText('CERRADO', cx, this.floorY - 12);
           }
         } else {
-          ctx.font = `800 ${clamp(Math.round(w * 0.3), 14, 18)}px ${T.display}`;
+          // el nombre entra completo: achica la letra antes de cortarlo
+          const label = shortName(name);
+          const room = this.floorY - 8 - textTop;
+          let fs = clamp(Math.round(w * 0.4), 16, 24);
+          ctx.font = `800 ${fs}px ${T.display}`;
+          while (fs > 15 && ctx.measureText(label).width > room) {
+            fs--;
+            ctx.font = `800 ${fs}px ${T.display}`;
+          }
           ctx.translate(cx, this.floorY - 8);
           ctx.rotate(-Math.PI / 2);
           ctx.textAlign = 'left';
-          ctx.fillText(fitText(ctx, shortName(name), this.floorY - 8 - textTop), 0, 1);
+          ctx.fillText(fitText(ctx, label, room), 0, 1);
         }
+        ctx.restore();
+      }
+
+      if (this.hoverSlot) {
+        const hs = this.hoverSlot;
+        ctx.save();
+        ctx.strokeStyle = T.yellow;
+        ctx.lineWidth = 4;
+        ctx.strokeRect(hs.x0 + 3, top + 3, hs.x1 - hs.x0 - 6, h - 4);
         ctx.restore();
       }
 
@@ -1224,7 +1264,7 @@
           // mini tarjeta roja
           const cx = (sl.x0 + sl.x1) / 2;
           ctx.save();
-          const cw = clamp(sl.x1 - sl.x0 - 16, 24, sl.x1 - sl.x0 >= 90 ? 46 : 36);
+          const cw = clamp(sl.x1 - sl.x0 - 10, 24, sl.x1 - sl.x0 >= 90 ? 60 : 54);
           ctx.translate(cx + cw * 0.25, top + 14 + cw * 0.75); // tarjeta roja sobre el escudo
           ctx.rotate(0.2);
           roundRect(ctx, -7, -10, 14, 20, 2);

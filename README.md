@@ -12,8 +12,9 @@ Abrí `index.html` en el navegador (no requiere instalar nada ni servidor).
   2. Para cada pateador aparece su turno: **"Patea NOMBRE"** con la **fuerza** de 5 % a 100 % (de a 5 %, con el deslizador, `−`/`+` o las flechas) o **Aleatoria** (`R`), que hace girar el medidor y frena en un valor al azar.
   3. **¡Disparar!** (`Espacio`): la pelota sale del **cañón de la derecha** y desde ahí es física pura. La cinta del siguiente pateador arranca enseguida, mientras la pelota vuela.
   En Ajustes se puede poner la fuerza en **Siempre aleatoria** para que el juego decida solo.
+- **Mezclar arcos:** botón junto a Patear que reordena al azar los arcos de abajo (entre rondas).
 - **Lista original:** viene cargada al abrir (24 personas y 24 equipos del ascenso inglés, eliminando A y B, 1 pelota por tiro). Se recarga desde Opciones → *Lista original*.
-- **Escudos:** cada equipo muestra su escudo oficial (en `assets/crests/`, bajados de Wikipedia para uso privado entre amigos). Si falta alguno, se dibuja uno con los colores del club y sus siglas.
+- **Escudos:** cada equipo muestra su escudo oficial (22 de 24; Wrexham y Lincoln usan el dibujado) (en `assets/crests/`, bajados de Wikipedia para uso privado entre amigos). Si falta alguno, se dibuja uno con los colores del club y sus siglas.
 - **Agregar opciones (panel Opciones):** escribí y presioná `Enter`; si pegás una lista (líneas, comas o `;`) se agregan todas. El botón de carga masiva permite pegar listas largas o generar números con prefijo.
 - **Ajustes:**
   - Eliminar pelota sorteada (la A no vuelve a salir).

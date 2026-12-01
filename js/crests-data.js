@@ -1,14 +1,25 @@
 /* Escudos oficiales disponibles (sigla → archivo). Generado. */
 window.SORTEA2_CRESTS = {
   "BIR": "assets/crests/BIR.svg",
+  "BLB": "assets/crests/BLB.svg",
+  "BOL": "assets/crests/BOL.svg",
+  "BRC": "assets/crests/BRC.svg",
   "BUR": "assets/crests/BUR.svg",
+  "CAR": "assets/crests/CAR.svg",
+  "CHA": "assets/crests/CHA.svg",
   "DER": "assets/crests/DER.svg",
   "MID": "assets/crests/MID.svg",
+  "MIL": "assets/crests/MIL.svg",
   "NOR": "assets/crests/NOR.svg",
+  "PNE": "assets/crests/PNE.svg",
+  "POR": "assets/crests/POR.svg",
+  "QPR": "assets/crests/QPR.svg",
   "SHU": "assets/crests/SHU.svg",
   "SOU": "assets/crests/SOU.svg",
   "STK": "assets/crests/STK.svg",
+  "SWA": "assets/crests/SWA.svg",
   "WAT": "assets/crests/WAT.svg",
+  "WBA": "assets/crests/WBA.svg",
   "WHU": "assets/crests/WHU.svg",
   "WOL": "assets/crests/WOL.svg"
 };

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'sortea2:v5';
+  const STORAGE_KEY = 'sortea2:v6';
   // Colores de ficha que resaltan sobre la cancha cobalto (sin azules)
   // Colores de aro que resaltan sobre el césped (sin verdes)
   const PALETTE = [
@@ -49,7 +49,7 @@
 
   const defaults = () => ({
     ...defaultLists(),
-    config: { removeA: true, removeB: true, speed: 1.5, perDrop: 1 },
+    config: { removeA: true, removeB: true, speed: 0.5, perDrop: 1 },
     history: [],
     round: 0,
     colorSeq: 24,
@@ -72,7 +72,33 @@
 
   /* ------------------------------------------------------------ tablero */
 
-  const board = new window.Sortea2Board($('#board'), { onLand });
+  const slotTip = document.createElement('div');
+  slotTip.className = 'slot-tip';
+  slotTip.hidden = true;
+  document.body.appendChild(slotTip);
+  let tipFor = null;
+  function onHover(slot, cx, cy) {
+    if (!slot) {
+      slotTip.hidden = true;
+      tipFor = null;
+      return;
+    }
+    if (tipFor !== slot.id) {
+      tipFor = slot.id;
+      const b = state.b.find((o) => o.id === slot.id);
+      const goals = state.history.filter((h) => h.bId === slot.id);
+      slotTip.innerHTML = `${crestHTML(slot.label, 64)}<div><strong>${esc(slot.label)}</strong>` +
+        `<span>Arco ${slot.index + 1} de ${board.slots.length}${b && b.out ? ' · <em>cerrado</em>' : ''}</span>` +
+        (goals.length ? `<span>Gol de ${goals.map((g) => esc(g.aLabel)).join(', ')}</span>` : '') + `</div>`;
+    }
+    slotTip.hidden = false;
+    const w = slotTip.offsetWidth;
+    const h = slotTip.offsetHeight;
+    slotTip.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, cx - w / 2))}px`;
+    slotTip.style.top = `${Math.max(8, cy - h - 18)}px`;
+  }
+
+  const board = new window.Sortea2Board($('#board'), { onLand, onHover });
   let roundActive = false;
   let inFlight = 0;
   let boardDirty = false;
@@ -346,6 +372,8 @@
     aimEl.hidden = !aiming;
     $('.stage-info').hidden = !!aiming;
     btn.hidden = roundActive;
+    $('#btn-shuffle').hidden = roundActive;
+    $('#btn-shuffle').disabled = spinning || state.b.length < 2;
     if (spinning) {
       btn.disabled = true;
       return;
@@ -985,6 +1013,18 @@
   $('#scrim').addEventListener('click', () => setDrawer(null));
 
   $('#btn-launch').addEventListener('click', launch);
+
+  /** Mezcla el orden de los arcos de abajo (azar criptográfico). */
+  $('#btn-shuffle').addEventListener('click', () => {
+    if (roundActive || spinning) return toast('Esperá a que termine la ronda');
+    if (state.b.length < 2) return;
+    state.b = shuffle(state.b);
+    save();
+    renderLists();
+    syncBoard();
+    updateControls();
+    toast('Arcos mezclados');
+  });
   document.addEventListener('keydown', (e) => {
     if (drawState && modal.hidden && ['Enter', 'Escape', ' '].includes(e.key)) {
       e.preventDefault();
