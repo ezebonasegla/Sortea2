@@ -63,7 +63,7 @@
   const OFFICIAL = global.SORTEA2_CRESTS || {};
   const images = {};
   function imageFor(crest) {
-    const src = crest && OFFICIAL[crest.abbr];
+    const src = crest && crest.img;
     if (!src || typeof Image === 'undefined') return null;
     if (!images[src]) {
       const img = new Image();
@@ -76,19 +76,34 @@
     return img.complete && img.naturalWidth ? img : null;
   }
 
+  // escudos subidos a mano (nombre del equipo → imagen), tienen prioridad
+  const CUSTOM = {};
+  const keyOf = (name) => String(name || '').replace(/\(.*?\)/g, '').trim().toLowerCase();
+  api.setCustom = (name, src) => {
+    if (src) CUSTOM[keyOf(name)] = src;
+    else delete CUSTOM[keyOf(name)];
+    if (api.onImage) api.onImage();
+  };
+
   /** Escudo para un nombre de equipo: { abbr, c1, c2, c3?, pattern, img? }. */
   function crestFor(name) {
     const n = String(name || '');
-    for (const [re, crest] of KNOWN) {
+    let crest = null;
+    for (const [re, c] of KNOWN) {
       if (re.test(n)) {
-        if (OFFICIAL[crest.abbr]) crest.img = OFFICIAL[crest.abbr];
-        imageFor(crest); // precarga
-        return crest;
+        crest = { ...c, img: OFFICIAL[c.abbr] || null };
+        break;
       }
     }
-    const h = hash(n.toLowerCase());
-    const [c1, c2] = PALETTES[h % PALETTES.length];
-    return { abbr: abbrOf(n), c1, c2, pattern: PATTERNS[(h >>> 8) % PATTERNS.length] };
+    if (!crest) {
+      const h = hash(n.toLowerCase());
+      const [c1, c2] = PALETTES[h % PALETTES.length];
+      crest = { abbr: abbrOf(n), c1, c2, pattern: PATTERNS[(h >>> 8) % PATTERNS.length], img: null };
+    }
+    const custom = CUSTOM[keyOf(n)];
+    if (custom) crest.img = custom;
+    imageFor(crest); // precarga
+    return crest;
   }
 
   /** Contorno del escudo (coordenadas 0..100 x 0..120). */

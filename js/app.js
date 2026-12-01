@@ -49,13 +49,20 @@
 
   const defaults = () => ({
     ...defaultLists(),
-    config: { removeA: true, removeB: true, speed: 0.5, perDrop: 1 },
+    config: { removeA: true, removeB: true, speed: 0.75, perDrop: 1 },
+    cfgVersion: 2,
     history: [],
     round: 0,
     colorSeq: 24,
   });
 
   let state = load();
+  // ajustes por defecto nuevos sin borrar listas ni historial de quien ya la usaba
+  if ((state.cfgVersion || 1) < 2) {
+    state.config.speed = 0.75;
+    state.cfgVersion = 2;
+    save();
+  }
   function load() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -108,7 +115,44 @@
   const resultQueue = [];
   let currentResult = null;
 
-  const boardSlots = () => state.b.map((o) => ({ id: o.id, label: o.label, sealed: o.out }));
+  const boardSlots = () => state.b.map((o) => ({ id: o.id, label: o.label, sealed: o.out, crestKey: o.crestImg ? o.crestImg.length : 0 }));
+  /** Escudos subidos a mano: se guardan con el equipo y tienen prioridad. */
+  function applyCustomCrests() {
+    if (!window.Sortea2Crests || !window.Sortea2Crests.setCustom) return;
+    for (const o of state.b) window.Sortea2Crests.setCustom(o.label, o.crestImg || null);
+  }
+
+  function pickCrest(team) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = () => {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        // se achica a 160 px para que entre cómodo en el navegador
+        const k = Math.min(1, 160 / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * k));
+        c.height = Math.max(1, Math.round(img.naturalHeight * k));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        team.crestImg = c.toDataURL('image/png');
+        save();
+        applyCustomCrests();
+        renderLists();
+        renderHistory();
+        syncBoard();
+        toast(`Escudo de ${team.label} actualizado`);
+      };
+      img.onerror = () => toast('No se pudo leer esa imagen');
+      img.src = url;
+    };
+    input.click();
+  }
+
   /** Goles permanentes: cada pelota queda en su arco con el nombre de quien la pateó. */
   function syncGoals() {
     const goals = new Map();
@@ -121,6 +165,7 @@
   function syncBoard() {
     const slots = boardSlots();
     // mismas casillas: solo abre/cierra puertas, sin rearmar (sirve en plena ronda)
+    applyCustomCrests();
     syncGoals();
     if (board.slots.length && board.sameSlots(slots)) { board.setSlots(slots); return; }
     if (roundActive) { boardDirty = true; return; }
@@ -176,7 +221,7 @@
         .map((o) => {
           const lead = kind === 'a'
             ? `<span class="dot" style="background:${o.color};color:${o.color}"></span>`
-            : `<span class="num">${o.out ? '–' : ++bi}</span>${crestHTML(o.label, 22)}`;
+            : `<span class="num">${o.out ? '–' : ++bi}</span><button type="button" class="crest-btn" data-act="crest" title="Cambiar escudo (subir imagen)">${crestHTML(o.label, 22)}</button>`;
           const hits = state.history.filter((h) => (kind === 'a' ? h.aId : h.bId) === o.id).length;
           return `<li class="opt${o.out ? ' out' : ''}" data-id="${o.id}">
             ${lead}
@@ -230,6 +275,7 @@
       const id = btn.closest('.opt').dataset.id;
       const idx = state[kind].findIndex((o) => o.id === id);
       if (idx < 0) return;
+      if (btn.dataset.act === 'crest') return pickCrest(state[kind][idx]);
       if (btn.dataset.act === 'remove') state[kind].splice(idx, 1);
       else state[kind][idx].out = false;
       save();

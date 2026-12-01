@@ -15,7 +15,7 @@ Abrí `index.html` en el navegador (no requiere instalar nada ni servidor).
 - **Goles permanentes:** cada pelota que entra queda para siempre en su arco con el nombre de quien la pateó (hasta *Reiniciar* o limpiar el historial).
 - **Mezclar arcos:** botón junto a Patear que reordena al azar los arcos de abajo (entre rondas).
 - **Lista original:** viene cargada al abrir (24 personas y 24 equipos del ascenso inglés, eliminando A y B, 1 pelota por tiro). Se recarga desde Opciones → *Lista original*.
-- **Escudos:** cada equipo muestra su escudo oficial (22 de 24; Wrexham y Lincoln usan el dibujado) (en `assets/crests/`, bajados de Wikipedia para uso privado entre amigos). Si falta alguno, se dibuja uno con los colores del club y sus siglas.
+- **Escudos:** cada equipo muestra su escudo oficial (22 de 24 bajados; tocando el escudo de un equipo en Opciones se puede subir cualquier imagen) (en `assets/crests/`, bajados de Wikipedia para uso privado entre amigos). Si falta alguno, se dibuja uno con los colores del club y sus siglas.
 - **Agregar opciones (panel Opciones):** escribí y presioná `Enter`; si pegás una lista (líneas, comas o `;`) se agregan todas. El botón de carga masiva permite pegar listas largas o generar números con prefijo.
 - **Ajustes:**
   - Eliminar pelota sorteada (la A no vuelve a salir).

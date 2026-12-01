@@ -739,3 +739,6 @@ input[type=range] { width: 100%; accent-color: var(--grass); height: 26px; }
   #result-modal .goal-list li { grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1.2fr); }
   #result-modal .goal-list .gl-arrow { display: none; }
 }
+
+.crest-btn { padding: 0; border: 0; background: transparent; display: inline-grid; place-items: center; border-radius: 6px; cursor: pointer; }
+.crest-btn:hover { outline: 2px solid var(--yellow); outline-offset: 2px; }
