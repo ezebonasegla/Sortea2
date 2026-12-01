@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'sortea2:v3';
+  const STORAGE_KEY = 'sortea2:v4';
   // Colores de ficha que resaltan sobre la cancha cobalto (sin azules)
   // Colores de aro que resaltan sobre el césped (sin verdes)
   const PALETTE = [
@@ -11,8 +11,20 @@
     '#fb923c', '#facc15', '#e879f9', '#60a5fa', '#fda4af', '#fdba74',
     '#38bdf8', '#f472b6', '#fef08a', '#a78bfa', '#fca5a5', '#93c5fd',
   ];
-  const EXAMPLE_A = ['Ana', 'Bruno', 'Carla', 'Diego', 'Elena', 'Facundo', 'Gabriela', 'Hernán', 'Inés', 'Joaquín', 'Karina', 'Lucas',
-    'Martina', 'Nicolás', 'Olivia', 'Pablo', 'Quimey', 'Rocío', 'Santiago', 'Tamara', 'Uriel', 'Valentina', 'Walter', 'Ximena'];
+  // Lista por defecto: personas (pelotas A) y equipos (arcos B)
+  const DEFAULT_A = ['Bona', 'Nico', 'Messi', 'Joako', 'Lucho', 'Colocho', 'Lean', 'Bruno', 'Lau Bona', 'Carrega',
+    'Forci', 'Nehue', 'Tomi Giacche', 'Nacho Keyn', 'Harut', 'Mathi', 'Joni', 'Elias David', 'Axel Lombardo',
+    'Jaike', 'Rama Palumbo', 'Mati V.', 'Seba', 'Martin Rivas (¿?)'];
+  const DEFAULT_B = ['Wolverhampton (1)', 'West Ham (1)', 'Burnley (3)', 'Southampton (4)', 'Middlesbough (5)',
+    'Sheffield United (5)', 'Watford (5)', 'Norwich City (5)', 'Derby County (9)', 'Birmingham City (9)',
+    'Stoke City (9)', 'Swansea City (9)', 'Millwall (9)', 'Wrexham (9)', 'Bristol City (15)',
+    'West Bromwich Albiol (15)', 'Queens Park Rangers (15)', 'Blackburn Rovers (18)', 'Charlton Athletic (18)',
+    'Preston North End (18)', 'Portsmouth (18)', 'Bolton Wanderers (19)', 'Cardiff City (19)', 'Lincoln City (19)'];
+  const defaultLists = () => ({
+    a: DEFAULT_A.map((label, i) => ({ id: uid(), label, out: false, color: PALETTE[i % PALETTE.length] })),
+    b: DEFAULT_B.map((label) => ({ id: uid(), label, out: false })),
+  });
+  const crestHTML = (label, size) => (window.Sortea2Crests ? window.Sortea2Crests.crestSVG(window.Sortea2Crests.crestFor(label), size) : '');
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -36,8 +48,7 @@
   /* ------------------------------------------------------------ estado */
 
   const defaults = () => ({
-    a: EXAMPLE_A.map((label, i) => ({ id: uid(), label, out: false, color: PALETTE[i % PALETTE.length] })),
-    b: Array.from({ length: 24 }, (_, i) => ({ id: uid(), label: `Puesto ${i + 1}`, out: false })),
+    ...defaultLists(),
     config: { removeA: true, removeB: true, speed: 1.5, perDrop: 4 },
     history: [],
     round: 0,
@@ -128,7 +139,7 @@
         .map((o) => {
           const lead = kind === 'a'
             ? `<span class="dot" style="background:${o.color};color:${o.color}"></span>`
-            : `<span class="num">${o.out ? '–' : ++bi}</span>`;
+            : `<span class="num">${o.out ? '–' : ++bi}</span>${crestHTML(o.label, 22)}`;
           const hits = state.history.filter((h) => (kind === 'a' ? h.aId : h.bId) === o.id).length;
           return `<li class="opt${o.out ? ' out' : ''}" data-id="${o.id}">
             ${lead}
@@ -241,9 +252,8 @@
   $('#btn-example').addEventListener('click', () => {
     if (roundActive) return toast('Esperá a que termine la ronda');
     if ((state.a.length || state.b.length || state.history.length) &&
-        !armed('example', 'Hacé clic de nuevo para reemplazar todo con el ejemplo 24 × 24')) return;
-    state.a = EXAMPLE_A.map((label, i) => ({ id: uid(), label, out: false, color: PALETTE[i % PALETTE.length] }));
-    state.b = Array.from({ length: 24 }, (_, i) => ({ id: uid(), label: `Puesto ${i + 1}`, out: false }));
+        !armed('example', 'Hacé clic de nuevo para volver a la lista original (personas y equipos)')) return;
+    Object.assign(state, defaultLists());
     state.colorSeq = 24;
     state.history = [];
     state.round = 0;
@@ -254,7 +264,7 @@
     renderHistory();
     syncBoard();
     updateControls();
-    toast('Ejemplo cargado: 24 pelotas, 24 arcos, 4 por tiro');
+    toast('Lista original cargada: 24 personas y 24 equipos');
   });
 
   /* ------------------------------------------------------------ config */
@@ -769,7 +779,7 @@
     $('#result-ball').style.setProperty('--ball', r.color);
     $('#result-a').textContent = r.aLabel;
     $('#result-b').textContent = r.bLabel;
-    $('#result-slot-num').textContent = r.slotNum;
+    $('#result-slot-num').innerHTML = crestHTML(r.bLabel, 50) || esc(r.slotNum);
 
     const timesA = state.history.filter((h) => h.aId === r.aId).length;
     const timesB = state.history.filter((h) => h.bId === r.bId).length;
@@ -837,7 +847,7 @@
       .slice(0, 300)
       .map((r, i) => `<li class="${fresh && i === 0 ? 'fresh' : ''}">
         <span class="n">#${r.n}</span>
-        <span class="pair"><span class="dot" style="background:${r.color}"></span><span title="${esc(r.aLabel)}">${esc(r.aLabel)}</span><span class="arrow">→</span><span class="b" title="${esc(r.bLabel)}">${esc(r.bLabel)}</span></span>
+        <span class="pair"><span class="dot" style="background:${r.color}"></span><span title="${esc(r.aLabel)}">${esc(r.aLabel)}</span><span class="arrow">→</span>${crestHTML(r.bLabel, 16)}<span class="b" title="${esc(r.bLabel)}">${esc(r.bLabel)}</span></span>
         <time>${fmtTime(r.time)}</time>
       </li>`)
       .join('');

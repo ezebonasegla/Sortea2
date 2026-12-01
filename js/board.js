@@ -17,7 +17,7 @@
   const DT = 1 / 240;          // paso fijo de simulación
   const GRAVITY = 1500;        // px/s² en coordenadas lógicas
   const MAX_SPEED = 2300;
-  const SLOT_H = 120;
+  const SLOT_H = 160;
   const SLOT_MIN_W = 48;
   const BALL_R = 12;
   const ROW_GAP = 30;          // grilla de puntitos densa
@@ -52,6 +52,17 @@
   };
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const crestOf = (label) => (global.Sortea2Crests ? global.Sortea2Crests.crestFor(label) : null);
+  const splitLabel = (label) => {
+    const m = String(label).match(/^(.*?)\s*\(([^)]*)\)\s*$/);
+    return m ? { name: m[1], tag: m[2] } : { name: String(label), tag: '' };
+  };
+  /** Nombre corto para la cancha: sin palabras de relleno ("City", "United"...). */
+  const shortName = (name) => {
+    const words = name.split(/\s+/);
+    const kept = words.filter((w) => !/^(city|county|united|utd|rovers|athletic|wanderers|albion|albiol|fc|cf|town|north|end|rangers|park)$/i.test(w));
+    return kept.length ? kept.join(' ') : name;
+  };
 
   /** Azar criptográfico (para sortear destino, semillas y ángulos). */
   function rand() {
@@ -129,6 +140,7 @@
       if (!force && this.slots.length && this.sameSlots(slots)) {
         slots.forEach((s, i) => {
           this.slots[i].label = s.label;
+          this.slots[i].crest = crestOf(s.label);
           this.slots[i].sealed = !!s.sealed;
           this.slots[i].pendingSeal = false;
         });
@@ -157,6 +169,7 @@
       this.slots = slots.map((s, i) => ({
         id: s.id,
         label: s.label,
+        crest: crestOf(s.label),
         index: i,
         x0: i * this.slotW,
         x1: (i + 1) * this.slotW,
@@ -1125,23 +1138,53 @@
           ctx.fillRect(sl.x0, top, w, h + 8);
         }
 
+        const cx = (sl.x0 + sl.x1) / 2;
+        const { name, tag } = splitLabel(sl.label);
+        // escudo arriba del arco
+        const cw = clamp(w - 16, 24, w >= 90 ? 46 : 36);
+        const crestY = top + 14 + cw * 0.6;
+        if (sl.crest && global.Sortea2Crests) {
+          ctx.save();
+          if (sl.sealed) ctx.globalAlpha = 0.45;
+          global.Sortea2Crests.drawCrest(ctx, sl.crest, cx, crestY, cw);
+          ctx.restore();
+        }
+        if (tag) {
+          ctx.save();
+          ctx.font = `900 13px ${T.display}`;
+          const tw = Math.max(18, ctx.measureText(tag).width + 8);
+          const tx = Math.min(cx + cw / 2 - 2, sl.x1 - tw / 2 - 2);
+          roundRect(ctx, tx - tw / 2, top + 8, tw, 16, 4);
+          ctx.fillStyle = T.yellow;
+          ctx.fill();
+          ctx.strokeStyle = T.ink;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.fillStyle = T.ink;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tag, tx, top + 16.5);
+          ctx.restore();
+        }
         ctx.save();
         ctx.fillStyle = sl.sealed ? 'rgba(255,255,255,0.45)' : '#ffffff';
         ctx.textBaseline = 'middle';
-        const cx = (sl.x0 + sl.x1) / 2;
+        const textTop = crestY + cw * 0.6 + 6;
         if (w >= 90) {
           ctx.textAlign = 'center';
-          ctx.font = `800 22px ${T.display}`;
-          ctx.fillText(fitText(ctx, sl.label, w - 12), cx, top + h * 0.62);
-          ctx.font = `800 14px ${T.display}`;
-          ctx.fillStyle = sl.sealed ? T.red : 'rgba(255,255,255,0.6)';
-          ctx.fillText(sl.sealed ? 'CERRADO' : String(sl.index + 1), cx, top + 26);
+          ctx.font = `800 20px ${T.display}`;
+          ctx.fillText(fitText(ctx, name, w - 10), cx, (textTop + this.floorY) / 2);
+          if (sl.sealed) {
+            ctx.font = `800 13px ${T.display}`;
+            ctx.fillStyle = T.red;
+            ctx.fillText('CERRADO', cx, this.floorY - 12);
+          }
         } else {
-          ctx.font = `800 ${clamp(Math.round(w * 0.42), 15, 22)}px ${T.display}`;
-          ctx.translate(cx, this.floorY - 10);
+          ctx.font = `800 ${clamp(Math.round(w * 0.3), 14, 18)}px ${T.display}`;
+          ctx.translate(cx, this.floorY - 8);
           ctx.rotate(-Math.PI / 2);
           ctx.textAlign = 'left';
-          ctx.fillText(fitText(ctx, sl.label, h - 30), 0, 1);
+          ctx.fillText(fitText(ctx, shortName(name), this.floorY - 8 - textTop), 0, 1);
         }
         ctx.restore();
       }
@@ -1181,7 +1224,8 @@
           // mini tarjeta roja
           const cx = (sl.x0 + sl.x1) / 2;
           ctx.save();
-          ctx.translate(cx, top + 22);
+          const cw = clamp(sl.x1 - sl.x0 - 16, 24, sl.x1 - sl.x0 >= 90 ? 46 : 36);
+          ctx.translate(cx + cw * 0.25, top + 14 + cw * 0.75); // tarjeta roja sobre el escudo
           ctx.rotate(0.2);
           roundRect(ctx, -7, -10, 14, 20, 2);
           ctx.fillStyle = T.red;

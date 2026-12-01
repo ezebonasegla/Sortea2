@@ -607,3 +607,12 @@ input[type=range] { width: 100%; accent-color: var(--grass); height: 26px; }
 .drawer-foot { gap: 8px; flex-wrap: wrap; }
 .tab-reset { border-color: rgba(230,57,70,.7); }
 .tab-reset:hover { background: rgba(230,57,70,.2); border-color: var(--red); }
+
+/* escudos */
+.crest { flex-shrink: 0; display: block; }
+.opt .crest { margin-left: -4px; }
+.opt.out .crest { opacity: .4; }
+.combo-slot:has(.crest) { background: transparent; border: 0; padding: 0; min-width: 0; height: auto; }
+.history .pair .crest { margin-right: -2px; }
+.crest-img { display: inline-block; flex-shrink: 0; filter: drop-shadow(0 1px 1px rgba(0,0,0,.35)); }
+.combo-slot:has(.crest-img) { background: transparent; border: 0; padding: 0; min-width: 0; height: auto; }
