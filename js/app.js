@@ -285,7 +285,8 @@
     drawBtn.disabled = roundActive || spinning || !a || !b;
     $('span', drawBtn).textContent = k > 1 ? `Sortear ${k} pelotas` : 'Sortear pelota';
     if (!spinning) {
-      const pre = validPending().map((id) => state.a.find((o) => o.id === id));
+      $('#draw-overlay').hidden = true;
+    const pre = validPending().map((id) => state.a.find((o) => o.id === id));
       renderNextUp(pre);
     }
     if (spinning) {
@@ -338,30 +339,160 @@
       items.map((o) => `<span class="chip${spin ? ' spin' : ''}"><i style="background:${o.color}"></i><span>${esc(o.label)}</span></span>`).join('');
   }
 
-  /** Ruleta de nombres que se va frenando hasta elegir la(s) pelotita(s). */
+  /* ------------------------------------------------------------ cinta del sorteo */
+
+  let drawState = null; // { skip(), skipping }
+  const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+  const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+
+  function ribbonCard(o) {
+    return `<div class="r-card"><span class="r-ball" style="--c:${o.color}"></span><span class="r-name">${esc(o.label)}</span></div>`;
+  }
+
+  function ribbonBurst(color) {
+    const box = $('.draw-confetti');
+    box.innerHTML = '';
+    const colors = [color, '#ffd400', '#ffffff', '#e63946', '#7cc7ff'];
+    for (let i = 0; i < 50; i++) {
+      const el = document.createElement('i');
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 120 + Math.random() * 380;
+      el.style.background = colors[i % colors.length];
+      el.style.setProperty('--dx', `${Math.cos(ang) * dist}px`);
+      el.style.setProperty('--dy', `${Math.sin(ang) * dist * 0.6}px`);
+      el.style.setProperty('--rot', `${Math.random() * 720 - 360}deg`);
+      box.appendChild(el);
+    }
+  }
+
+  /** Una pasada de la cinta: arranca hacia un lado, corre, se pasa y vuelve hasta el elegido. */
+  function spinRibbon(pool, winner, first, done) {
+    const track = $('#ribbon-track');
+    const ribbon = $('#ribbon');
+    const N = 46;
+    const WIN = 38;
+    const cards = Array.from({ length: N }, (_, i) => (i === WIN ? winner : pool[rnd(pool.length)]));
+    track.innerHTML = cards.map(ribbonCard).join('');
+    const els = Array.from(track.children);
+    const pitch = els[1].offsetLeft - els[0].offsetLeft;
+    const cardW = els[0].offsetWidth;
+    const vw = ribbon.clientWidth;
+    const center = (i) => -(i * pitch + cardW / 2 - vw / 2);
+    const target = center(WIN) + (Math.random() - 0.5) * cardW * 0.5;
+    const start = center(3);
+    const windUp = start + pitch * 0.7;          // amague hacia el otro lado
+    const over = target - pitch * (0.45 + Math.random() * 0.35); // se pasa
+    const T0 = 260;
+    const T1 = first ? 2900 : 2000;
+    const T2 = 650;
+    let hot = -1;
+    let raf = 0;
+    const t0 = performance.now();
+    const setX = (x) => {
+      track.style.transform = `translateX(${x}px)`;
+      const idx = Math.round((-x + vw / 2 - cardW / 2) / pitch);
+      if (idx !== hot) {
+        if (els[hot]) els[hot].classList.remove('hot');
+        if (els[idx]) els[idx].classList.add('hot');
+        hot = idx;
+      }
+    };
+    const finish = () => {
+      cancelAnimationFrame(raf);
+      setX(target);
+      if (els[hot]) els[hot].classList.remove('hot');
+      els[WIN].classList.add('win');
+      done();
+    };
+    const frame = (now) => {
+      const t = now - t0;
+      if (t < T0) setX(start + (windUp - start) * easeInOut(t / T0));
+      else if (t < T0 + T1) setX(windUp + (over - windUp) * easeOutCubic((t - T0) / T1));
+      else if (t < T0 + T1 + T2) setX(over + (target - over) * easeInOut((t - T0 - T1) / T2));
+      else return finish();
+      raf = requestAnimationFrame(frame);
+    };
+    setX(start);
+    raf = requestAnimationFrame(frame);
+    return finish;
+  }
+
+  /** Sortea qué pelota(s) caen con una cinta épica en el medio de la cancha. */
   function drawBalls() {
     if (roundActive || spinning || !$('#result-modal').hidden || !$('#bulk-modal').hidden) return;
     const pool = activeA();
     if (!pool.length || !activeB().length) return toast('Faltan opciones activas');
     const final = pickBalls();
     const k = final.length;
+    if (openDrawer) setDrawer(null);
     spinning = true;
+    renderNextUp([]);
     updateControls();
-    let delay = 45;
-    const tick = () => {
-      if (delay > 260) {
-        spinning = false;
-        pending = final.map((o) => o.id);
-        renderNextUp(final);
-        updateControls();
+
+    const ov = $('#draw-overlay');
+    const title = $('#draw-title');
+    const picked = $('#draw-picked');
+    picked.innerHTML = '';
+    $('#ribbon-track').innerHTML = '';
+    ov.hidden = false;
+
+    const chip = (o) => `<span class="chip"><i style="background:${o.color}"></i><span>${esc(o.label)}</span></span>`;
+    let i = 0;
+    let finishCurrent = null;
+    let timer = 0;
+    const st = { skipping: false };
+    drawState = st;
+
+    const close = () => {
+      spinning = false;
+      drawState = null;
+      pending = final.map((o) => o.id);
+      renderNextUp(final);
+      updateControls();
+      timer = setTimeout(() => { ov.hidden = true; }, st.skipping ? 0 : 1100);
+    };
+    const next = () => {
+      if (i >= k) {
+        title.textContent = k > 1 ? `¡Salen ${k} pelotas!` : `¡Sale ${final[0].label}!`;
+        title.classList.add('win');
+        return close();
+      }
+      title.classList.remove('win');
+      title.textContent = k > 1 ? `Sorteando pelota ${i + 1} de ${k}` : 'Sorteando pelota';
+      const winner = final[i];
+      // las ya elegidas no vuelven a aparecer en la cinta (si hay suficientes)
+      const rest = pool.filter((o) => !final.slice(0, i).includes(o));
+      finishCurrent = spinRibbon(rest.length ? rest : pool, winner, i === 0, () => {
+        finishCurrent = null;
+        picked.insertAdjacentHTML('beforeend', chip(winner));
+        title.textContent = `¡${winner.label}!`;
+        title.classList.add('win');
+        ribbonBurst(winner.color);
+        i++;
+        timer = setTimeout(next, st.skipping ? 0 : 900);
+      });
+    };
+    st.skip = () => {
+      if (st.skipping) {
+        ov.hidden = true;
         return;
       }
-      renderNextUp(Array.from({ length: k }, () => pool[rnd(pool.length)]), true);
-      delay *= 1.13;
-      setTimeout(tick, delay);
+      st.skipping = true;
+      clearTimeout(timer);
+      if (finishCurrent) finishCurrent();
+      while (i < k) {
+        picked.insertAdjacentHTML('beforeend', chip(final[i]));
+        i++;
+      }
+      next();
     };
-    tick();
+    next();
   }
+
+  $('#draw-overlay').addEventListener('click', () => {
+    if (drawState) drawState.skip();
+    else $('#draw-overlay').hidden = true;
+  });
 
   function launch() {
     if (roundActive || spinning || !$('#result-modal').hidden || !$('#bulk-modal').hidden) return;
@@ -369,6 +500,7 @@
       toast('Faltan opciones activas');
       return;
     }
+    $('#draw-overlay').hidden = true;
     const pre = validPending().map((id) => state.a.find((o) => o.id === id));
     const picks = pre.length ? pre : pickBalls();
     const k = picks.length;
@@ -651,6 +783,11 @@
   $('#btn-launch').addEventListener('click', launch);
   $('#btn-draw').addEventListener('click', drawBalls);
   document.addEventListener('keydown', (e) => {
+    if (drawState && ['Enter', 'Escape', ' '].includes(e.key)) {
+      e.preventDefault();
+      drawState.skip();
+      return;
+    }
     if (!modal.hidden) {
       if (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ') {
         e.preventDefault();

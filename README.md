@@ -7,7 +7,7 @@ Sorteador tipo pinball sobre una cancha de fútbol: las **pelotas (A)** caen reb
 Abrí `index.html` en el navegador (no requiere instalar nada ni servidor).
 
 - **La cancha ocupa toda la pantalla.** Arriba hay un marcador (pelotas, ronda, arcos) y tres botones que abren paneles: **Opciones**, **Ajustes** e **Historial**. Se cierran con la ✕, tocando afuera o con `Esc`.
-- **Sortear pelota (`S`):** una ruleta de nombres elige cuál(es) van a caer. **Patear (`Espacio`)** suelta exactamente esas; si pateás sin sortear antes, se eligen al azar en el momento.
+- **Sortear pelota (`S`):** en el medio de la cancha aparece una cinta de nombres que corre, frena pasándose un poco, vuelve y elige; una por cada pelota del tiro. Se saltea tocando la cinta o con `Enter`. **Patear (`Espacio`)** suelta exactamente esas; si pateás sin sortear antes, se eligen al azar en el momento.
 - **Ejemplo 24 × 24:** viene cargado al abrir (24 nombres y 24 puestos, eliminando A y B, 4 por tiro). Se recarga desde Opciones.
 - **Agregar opciones (panel Opciones):** escribí y presioná `Enter`; si pegás una lista (líneas, comas o `;`) se agregan todas. El botón de carga masiva permite pegar listas largas o generar números con prefijo.
 - **Ajustes:**
@@ -21,7 +21,7 @@ El tablero se adapta a la forma de la pantalla para que arcos y pelotas se vean 
 
 ## Justicia del sorteo
 
-Al patear cada pelota se sortea su arco de destino de forma uniforme con `crypto.getRandomValues` entre los arcos abiertos, y la física la guía sutilmente hacia él (sale desde una zona amplia alrededor del arco y los rebotes la van acercando). Cuál pelota (A) cae también se elige con `crypto`. Probado en simulación headless con distintas formas de pantalla: distribución uniforme, sin pelotas trabadas (hay un vigilante que las destraba y, como último recurso, a los 14 s la pelota va directo a su arco).
+Al patear cada pelota se sortea su arco de destino de forma uniforme con `crypto.getRandomValues` entre los arcos abiertos, y la física la lleva hacia él sin un "viento" visible: sale desde una zona amplia alrededor del arco y, en cada choque con un puntito, el lado del rebote es una moneda cargada según cuánto le falta y cuántas filas quedan. El rebote en sí es físico (reflejo real), así que zigzaguea como un pinball. Cuál pelota (A) cae también se elige con `crypto`. Probado en simulación headless con distintas formas de pantalla: distribución uniforme, sin pelotas trabadas (hay un vigilante que las destraba y, como último recurso, a los 14 s la pelota va directo a su arco).
 
 ## Estructura
 

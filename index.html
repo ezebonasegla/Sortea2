@@ -42,6 +42,18 @@
   <main class="stage">
     <div class="board-wrap">
       <canvas id="board" aria-label="Cancha de sorteo"></canvas>
+      <div class="draw-overlay" id="draw-overlay" hidden>
+        <div class="draw-band">
+          <div class="draw-title" id="draw-title">Sorteando</div>
+          <div class="ribbon" id="ribbon">
+            <div class="ribbon-track" id="ribbon-track"></div>
+            <div class="ribbon-marker" aria-hidden="true"></div>
+          </div>
+          <div class="draw-picked" id="draw-picked"></div>
+          <div class="draw-skip">Tocá o presioná Enter para saltear</div>
+          <div class="draw-confetti" aria-hidden="true"></div>
+        </div>
+      </div>
     </div>
     <div class="stage-bar">
       <div class="stage-info">

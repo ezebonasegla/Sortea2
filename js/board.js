@@ -12,7 +12,9 @@
   const MAX_SPEED = 1300;
   const SLOT_H = 120;
   const SLOT_MIN_W = 48;
-  const BALL_R = 14;
+  const BALL_R = 12;
+  const ROW_GAP = 30;   // grilla de puntitos densa
+  const COL_GAP = 36;
   const DECOY_CHANCE = 0.4;    // prob. de que una pelota "intente" un arco cerrado
 
   const T = {
@@ -109,10 +111,11 @@
       this.dividerTop = this.floorY - SLOT_H;
       this.slotW = W / n;
       this.crowdH = 46;
-      this.pegTop = Math.round(H * 0.51);
-      this.pegBottom = this.dividerTop - 105; // zona de aproximación libre
-      this.spinnerY = Math.round(H * 0.355);
-      this.sliderY = Math.round(H * 0.445);
+            this.bumperY = [this.crowdH + 88, this.crowdH + 136];
+      this.spinnerY = this.bumperY[1] + 24 + 52 + 34;
+      this.sliderY = this.spinnerY + 52 + 42;
+      this.pegTop = this.sliderY + 44;
+      this.pegBottom = this.dividerTop - 48;
 
       this.slots = slots.map((s, i) => ({
         id: s.id,
@@ -146,7 +149,7 @@
       const nb = Math.max(3, Math.round(W / 190));
       this.bumpers = [];
       for (let i = 0; i < nb; i++) {
-        this.bumpers.push({ x: (W * (i + 1)) / (nb + 1), y: Math.round(H * (i % 2 ? 0.262 : 0.2)), r: 24, flash: 0, team: i % 2, num: 2 + ((i * 7) % 21) });
+        this.bumpers.push({ x: (W * (i + 1)) / (nb + 1), y: this.bumperY[i % 2], r: 24, flash: 0, team: i % 2, num: 2 + ((i * 7) % 21) });
       }
 
       // molinetes en cruz
@@ -157,14 +160,14 @@
       }
 
       this.basePegs = [];
-      const rowGap = 44;
-      const colGap = 46;
+      const rowGap = ROW_GAP;
+      const colGap = COL_GAP;
       let row = 0;
       for (let y = this.pegTop; y <= this.pegBottom; y += rowGap, row++) {
         const off = row % 2 ? colGap / 2 : 0;
         for (let x = off + colGap / 2; x < W - 8; x += colGap) {
-          if (x < 36 || x > W - 36) continue; // sin huecos trampa contra la pared
-          this.basePegs.push({ x, y, r: 5 });
+          if (x < 32 || x > W - 32) continue; // sin huecos trampa contra la pared
+          this.basePegs.push({ x, y, r: 4 });
         }
       }
 
@@ -205,7 +208,7 @@
       const np = W > 800 ? 2 : 1;
       for (let i = 0; i < np; i++) {
         const p = place(20);
-        if (p) this.portals.push({ x: p.x, y: p.y, r: 17, ex: 70 + rand() * (W - 140), ey: Math.round(this.H * 0.14), flash: 0, exitFlash: 0 });
+        if (p) this.portals.push({ x: p.x, y: p.y, r: 17, ex: 70 + rand() * (W - 140), ey: this.crowdH + 40, flash: 0, exitFlash: 0 });
       }
 
       this.miniBumpers = [];
@@ -231,7 +234,7 @@
 
       // pegs, sin los pegados a una trampa (evita huecos donde trabarse)
       this.pegs = this.basePegs
-        .filter((pg) => placed.every((t) => Math.hypot(pg.x - t.x, pg.y - t.y) > t.r + 36))
+        .filter((pg) => placed.every((t) => Math.hypot(pg.x - t.x, pg.y - t.y) > t.r + 34))
         .map((pg) => ({ ...pg, flash: 0 }));
 
       const len = Math.min(150, W * 0.16);
@@ -281,7 +284,8 @@
       const r = BALL_R;
       const target = this._pickTarget();
       const tx = target ? (target.x0 + target.x1) / 2 : this.W / 2;
-      const reach = Math.min(this.W * 0.3, 380); // la pelota sale de una zona amplia alrededor de su arco
+      const rows = Math.max(1, (this.pegBottom - this.pegTop) / ROW_GAP);
+      const reach = Math.min(this.W * 0.3, 380, rows * COL_GAP * 0.9); // sale de una zona amplia alrededor de su arco
       const near = (s) => Math.abs((s.x0 + s.x1) / 2 - tx) < reach;
       const closed = this.slots.filter((s) => s.sealed && near(s));
       this.balls.push({
@@ -346,15 +350,18 @@
         if (b.free > 0) b.free -= dt;
         b.vy += GRAVITY * dt;
         const aim = b.decoy || b.target;
-        if (!b.landed && aim && b.y > 140 && (b.free <= 0 || b.y > this.pegBottom - 40)) {
-          // guía hacia la casilla sorteada: se percibe como rebotes naturales
+        if (!b.landed && aim) {
           const dx = (aim.x0 + aim.x1) / 2 - b.x;
-          const prog = clamp((b.y - 140) / (this.dividerTop - 140), 0, 1);
-          const near = b.y > this.dividerTop - 115;
-          const cap = clamp(this.W * 0.7, 560, 1100); // canchas anchas necesitan cruzar más rápido
-          const desired = clamp(dx * (near ? 10 : 2.2 + 4 * prog), -cap, cap);
-          const gain = near ? 40 : 1.2 + 16 * prog * prog;
-          b.vx += (desired - b.vx) * Math.min(1, gain * dt);
+          if (b.ghost || b.y > this.dividerTop - 58) {
+            // último tramo: acomoda la pelota dentro de su arco
+            const desired = clamp(dx * 10, -700, 700);
+            b.vx += (desired - b.vx) * Math.min(1, 40 * dt);
+          } else if (b.y > 140 && b.free <= 0) {
+            // deriva leve (los rebotes en los puntitos hacen el resto, ver _pegBounce)
+            const inPegs = b.y >= this.pegTop - 20;
+            const desired = clamp(dx * (inPegs ? 2.4 : 1.5), -320, 320);
+            b.vx += (desired - b.vx) * Math.min(1, (inPegs ? 2.2 : 1.2) * dt);
+          }
         }
         const sp = Math.hypot(b.vx, b.vy);
         if (sp > MAX_SPEED) {
@@ -514,12 +521,11 @@
       if (b.y > this.pegTop - 30 && b.y < this.dividerTop) {
         for (const p of this.pegs) {
           if (Math.abs(p.y - b.y) > 20 || Math.abs(p.x - b.x) > 20) continue;
-          if (this._circle(b, p.x, p.y, p.r, 0.55)) {
+          if (this._circle(b, p.x, p.y, p.r, 0.6)) {
             p.flash = 1;
-            const aim = b.decoy || b.target;
-            if (aim) {
-              const dx = (aim.x0 + aim.x1) / 2 - b.x;
-              if (Math.abs(dx) > this.slotW * 0.25 && Math.sign(b.vx) !== Math.sign(dx)) b.vx = -b.vx * 0.85;
+            if (b.lastPeg !== p) {
+              b.lastPeg = p;
+              this._pegBounce(b);
             }
           }
         }
@@ -579,6 +585,35 @@
             break;
           }
         }
+      }
+    }
+
+    /**
+     * Rebote en un puntito: la pelota sale para un costado al azar, pero la
+     * moneda está cargada hacia su arco según cuánto le falta y cuántas filas
+     * quedan. Así zigzaguea como en un pinball y aun así el sorteo es parejo.
+     */
+    _pegBounce(b) {
+      // El rebote ya es físico (reflejo en _circle). Acá solo se decide de qué
+      // lado del puntito "pegó": si conviene el otro lado, se espeja la
+      // velocidad lateral, como si hubiera tocado el borde opuesto del puntito.
+      const aim = b.decoy || b.target;
+      if (Math.abs(b.vx) < 60) b.vx = (rand() < 0.5 ? -1 : 1) * (60 + rand() * 120); // nunca cae "limpia" sobre un puntito
+      if (b.vy < -160) b.vy *= 0.45; // como en un pachinko: rebota, pero sigue bajando
+      if (!aim) return;
+      const dx = (aim.x0 + aim.x1) / 2 - b.x;
+      const rowsLeft = Math.max(1, (this.pegBottom - b.y) / ROW_GAP + 1);
+      const inside = Math.abs(dx) < (aim.x1 - aim.x0) * 0.25;
+      const urgency = clamp(Math.abs(dx) / (rowsLeft * COL_GAP * 0.4), 0, 1);
+      const pToward = inside ? 0.5 : 0.55 + 0.43 * urgency;
+      const wantDir = rand() < pToward ? Math.sign(dx) || 1 : -(Math.sign(dx) || 1);
+      if (Math.sign(b.vx) !== wantDir) b.vx = -b.vx;
+      if (!inside && wantDir === Math.sign(dx)) {
+        // si está lejos y quedan pocas filas, el rebote sale con algo más de fuerza
+        const tLeft = (rowsLeft * ROW_GAP) / Math.max(b.vy, 260) + 0.1;
+        const need = Math.abs(dx) / tLeft;
+        const mag = Math.abs(b.vx);
+        if (need > mag) b.vx = wantDir * Math.min(mag + (need - mag) * 0.6, 650);
       }
     }
 
