@@ -823,7 +823,40 @@
     updateControls();
 
     resultQueue.push(res);
-    if (!currentResult) showNextResult();
+    if (roundSize > 1) {
+      // ráfaga: la ventana espera a que entren todas y muestra un resumen
+      if (inFlight <= 0 && !currentResult) showRoundSummary();
+    } else if (!currentResult) {
+      showNextResult();
+    }
+  }
+
+  /** Resumen de una ráfaga: todos los goles de la ronda en una sola ventana. */
+  function showRoundSummary() {
+    const items = resultQueue.splice(0);
+    if (!items.length) return showNextResult();
+    currentResult = { summary: true, items };
+    board.paused = true;
+    $('.combo', modal).hidden = true;
+    $('#result-badges').hidden = true;
+    $('#result-stats').hidden = true;
+    const list = $('#result-list');
+    list.hidden = false;
+    $('#result-eyebrow').textContent = `Ronda ${items[0].round} · ${items.length} goles`;
+    list.innerHTML = items
+      .map((r) => `<li>
+        <span class="gl-ball" style="--ball:${r.color}"></span>
+        <strong class="gl-a">${esc(r.aLabel)}</strong>
+        <span class="gl-arrow">→</span>
+        ${crestHTML(r.bLabel, 30)}
+        <strong class="gl-b">${esc(r.bLabel)}</strong>
+        <span class="gl-f">${r.force != null ? `${r.force}%` : ''}</span>
+      </li>`)
+      .join('');
+    $('#btn-continue span').textContent = 'Continuar';
+    modal.hidden = false;
+    confetti(items[0].color);
+    setTimeout(() => $('#btn-continue').focus(), 50);
   }
 
   function endRoundIfDone() {
@@ -847,6 +880,10 @@
     }
     board.paused = true;
     const r = currentResult;
+    $('.combo', modal).hidden = false;
+    $('#result-badges').hidden = false;
+    $('#result-stats').hidden = false;
+    $('#result-list').hidden = true;
     $('#result-eyebrow').textContent = `Resultado #${r.n} · Ronda ${r.round}${r.of > 1 ? ` · Pelota ${r.order} de ${r.of}` : ''}`;
     $('#result-ball').style.setProperty('--ball', r.color);
     $('#result-a').textContent = r.aLabel;
@@ -899,7 +936,8 @@
   $('#btn-continue').addEventListener('click', () => showNextResult());
   $('#btn-copy-result').addEventListener('click', () => {
     if (!currentResult) return;
-    copy(`${currentResult.aLabel} → ${currentResult.bLabel}`);
+    if (currentResult.summary) copy(currentResult.items.map((r) => `${r.aLabel} → ${r.bLabel}`).join('\n'));
+    else copy(`${currentResult.aLabel} → ${currentResult.bLabel}`);
   });
   modal.addEventListener('click', (e) => { if (e.target === modal) showNextResult(); });
 
