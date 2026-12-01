@@ -537,3 +537,58 @@ input[type=range] { width: 100%; accent-color: var(--grass); height: 26px; }
   .r-card .r-ball { width: 32px; height: 32px; border-width: 4px; }
   .r-card .r-name { font-size: 20px; max-width: 128px; }
 }
+
+/* ---------------------------------------------------------------- turno de disparo */
+.aim { flex: 1; min-width: 0; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.aim-k { font-family: var(--display); font-weight: 800; font-size: 14px; letter-spacing: .1em; text-transform: uppercase; color: var(--yellow); }
+.aim-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.aim-name {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 260px;
+  padding: 4px 14px 4px 5px; border-radius: 99px; background: #fff; color: var(--ink);
+  font-family: var(--display); font-weight: 900; font-size: 26px; text-transform: uppercase; line-height: 1;
+  animation: chipIn .4s cubic-bezier(.3,1.6,.5,1);
+}
+.aim-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aim-name i { width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--ink); flex-shrink: 0; }
+.aim-n { font-size: 13px; color: #b9c9be; white-space: nowrap; }
+.aim-force { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 260px; }
+.aim-step {
+  width: 38px; height: 38px; border-radius: 9px; border: 2px solid #fff; background: transparent; color: #fff;
+  font-size: 22px; font-weight: 700; flex-shrink: 0;
+}
+.aim-step:hover { background: rgba(255,255,255,.12); }
+.aim-meter { flex: 1; min-width: 120px; }
+.aim-meter input[type=range] {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 18px; border-radius: 99px; margin: 0;
+  background: linear-gradient(90deg, #2f9e4f, #ffd400 55%, #e63946);
+  border: 2px solid #fff; outline: none;
+}
+.aim-meter input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 30px; height: 30px; border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, #111 0 22%, #fff 23%); border: 3px solid var(--ink); cursor: grab;
+}
+.aim-meter input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 3px solid var(--ink); }
+.aim-meter input[type=range]:focus-visible { box-shadow: 0 0 0 3px var(--sky); }
+.aim-ticks { display: flex; justify-content: space-between; font-size: 11px; color: #9fb3a6; margin-top: 2px; }
+.aim-out {
+  min-width: 78px; text-align: center; font-family: var(--display); font-weight: 900; font-size: 30px; line-height: 1;
+  background: #000; color: var(--led); border-radius: 8px; padding: 6px 8px; text-shadow: 0 0 12px rgba(255,212,0,.45);
+}
+.aim-out.rolling { color: #fff; }
+.aim-actions { display: flex; gap: 8px; }
+.btn-fire { height: 52px; font-size: 22px; min-width: 190px; }
+.aim.busy .aim-actions, .aim.busy .aim-force { opacity: .45; pointer-events: none; }
+.seg-force { margin: 0 0 6px; }
+.seg-force button { font-size: 15px; }
+@media (max-width: 900px) {
+  .aim { gap: 8px; }
+  .aim-who { flex-basis: 100%; }
+  .aim-name { font-size: 22px; }
+  .aim-force { flex-basis: 100%; min-width: 0; }
+  .aim-step { width: 34px; height: 34px; }
+  .aim-out { font-size: 24px; min-width: 64px; }
+  .aim-actions { flex-basis: 100%; }
+  .aim-actions .btn { flex: 1; }
+  .btn-fire { min-width: 0; font-size: 20px; }
+  .btn-fire kbd { display: none; }
+}

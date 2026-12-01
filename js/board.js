@@ -1,21 +1,34 @@
 /*
  * Sortea2 — Motor del tablero: un pinball sobre una cancha de fútbol.
- * Física propia (sin dependencias): gravedad, pegs, jugadores (bumpers),
- * molinetes, arquero móvil, conos, barreras, portales VAR y arcos con puerta.
- * El tablero se adapta a la forma de la pantalla para aprovecharla entera.
+ *
+ * La pelota sale de un cañón a la derecha con la fuerza que elige el usuario
+ * (o aleatoria) y desde ahí es física pura: rebota en el techo, jugadores,
+ * molinetes, arquero, barreras, conos, VAR y una grilla densa de puntitos.
+ *
+ * Sorteo justo sin "viento": el arco destino se sortea uniforme y, antes de
+ * disparar, se simulan en secreto muchos ángulos del cañón (la puntería la
+ * decide el juego) hasta encontrar uno cuya trayectoria física termina en ese
+ * arco. La simulación es determinista: el disparo real repite exactamente la
+ * trayectoria simulada, sin ninguna fuerza invisible.
  */
 (function (global) {
   'use strict';
 
   const DT = 1 / 240;          // paso fijo de simulación
   const GRAVITY = 1500;        // px/s² en coordenadas lógicas
-  const MAX_SPEED = 1300;
+  const MAX_SPEED = 2300;
   const SLOT_H = 120;
   const SLOT_MIN_W = 48;
   const BALL_R = 12;
-  const ROW_GAP = 30;   // grilla de puntitos densa
+  const ROW_GAP = 30;          // grilla de puntitos densa
   const COL_GAP = 36;
-  const DECOY_CHANCE = 0.4;    // prob. de que una pelota "intente" un arco cerrado
+  const CELL = 40;             // grilla espacial para buscar puntitos cercanos
+  const SPAWN_DELAY = 220;     // pasos entre "¡disparo!" y la salida (animación del cañón)
+  const MAX_SIM_STEPS = Math.round(18 / DT);
+  const MAX_CANDIDATES = 1600;
+  const AIM_MIN = (186 * Math.PI) / 180; // puntería del cañón: de casi horizontal...
+  const AIM_MAX = (262 * Math.PI) / 180; // ...a casi vertical, siempre hacia la izquierda
+  const BARREL = 58;
 
   const T = {
     ink: '#0d1f14',
@@ -40,6 +53,7 @@
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
+  /** Azar criptográfico (para sortear destino, semillas y ángulos). */
   function rand() {
     if (global.crypto && global.crypto.getRandomValues) {
       const u = new Uint32Array(1);
@@ -49,6 +63,21 @@
     return Math.random();
   }
 
+  /** PRNG determinista por pelota (mulberry32): la simulación y el disparo real coinciden. */
+  function makeRng(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /** Velocidad de salida según la fuerza (5–100 %). */
+  const speedFor = (force) => 420 + (clamp(force, 0, 100) / 100) * 1700;
+
   class Board {
     constructor(canvas, opts = {}) {
       this.canvas = canvas || null;
@@ -56,17 +85,22 @@
       this.onLand = opts.onLand || (() => {});
       this.timeScale = 1;
       this.paused = false;
-      this.exclusive = false;
+      this.exclusive = false;   // un arco no puede ser destino de dos pelotas en juego
+      this.sealOnLand = false;  // cerrar el arco al recibir gol
       this.balls = [];
-      this.spawnQueue = [];
+      this.plans = [];          // disparos en preparación / programados
       this.particles = [];
       this.floaters = [];
       this.slots = [];
       this.t = 0;
+      this.stepCount = 0;
       this.acc = 0;
       this.last = 0;
       this.ballSeq = 0;
+      this.simulating = false;
       this.emptyMessage = '';
+      this.aim = { active: false, force: 50 }; // indicador de fuerza junto al cañón
+      this.cannon = { angle: (220 * Math.PI) / 180, target: null, recoil: 0, flash: 0, wobble: 0 };
       this.viewAspect = 1.4;
       if (this.canvas) {
         const p = this.canvas.parentElement;
@@ -95,7 +129,8 @@
       if (!force && this.slots.length && this.sameSlots(slots)) {
         slots.forEach((s, i) => {
           this.slots[i].label = s.label;
-          this._setSealed(this.slots[i], !!s.sealed);
+          this.slots[i].sealed = !!s.sealed;
+          this.slots[i].pendingSeal = false;
         });
         return false;
       }
@@ -111,11 +146,13 @@
       this.dividerTop = this.floorY - SLOT_H;
       this.slotW = W / n;
       this.crowdH = 46;
-            this.bumperY = [this.crowdH + 88, this.crowdH + 136];
+      this.bumperY = [this.crowdH + 88, this.crowdH + 136];
       this.spinnerY = this.bumperY[1] + 24 + 52 + 34;
       this.sliderY = this.spinnerY + 52 + 42;
       this.pegTop = this.sliderY + 44;
       this.pegBottom = this.dividerTop - 48;
+      this.cannon.x = W - 36;
+      this.cannon.y = this.crowdH + 118;
 
       this.slots = slots.map((s, i) => ({
         id: s.id,
@@ -124,26 +161,27 @@
         x0: i * this.slotW,
         x1: (i + 1) * this.slotW,
         sealed: !!s.sealed,
+        pendingSeal: false,
         door: s.sealed ? 1 : 0,
         doorFlash: 0,
         flash: 0,
         flashColor: '#fff',
       }));
       this.balls = [];
-      this.spawnQueue = [];
+      this.plans = [];
 
-      const segs = [];
-      segs.push({ ax: 0, ay: -600, bx: 0, by: H, r: 0, e: 0.5 });
-      segs.push({ ax: W, ay: -600, bx: W, by: H, r: 0, e: 0.5 });
-      segs.push({ ax: 0, ay: this.floorY, bx: W, by: this.floorY, r: 0, e: 0.25 });
+      // paredes, techo (la tribuna), piso
+      this.segments = [
+        { ax: 0, ay: -600, bx: 0, by: H, r: 0, e: 0.55 },
+        { ax: W, ay: -600, bx: W, by: H, r: 0, e: 0.55 },
+        { ax: 0, ay: this.crowdH, bx: W, by: this.crowdH, r: 0, e: 0.6 },
+        { ax: 0, ay: this.floorY, bx: W, by: this.floorY, r: 0, e: 0.25 },
+      ];
       this.dividers = [];
       for (let i = 1; i < n; i++) {
         const x = i * this.slotW;
-        const d = { ax: x, ay: this.dividerTop, bx: x, by: this.floorY, r: 3, e: 0.35 };
-        segs.push(d);
-        this.dividers.push(d);
+        this.dividers.push({ ax: x, ay: this.dividerTop, bx: x, by: this.floorY, r: 3, e: 0.35 });
       }
-      this.segments = segs;
 
       // jugadores (bumpers)
       const nb = Math.max(3, Math.round(W / 190));
@@ -160,12 +198,10 @@
       }
 
       this.basePegs = [];
-      const rowGap = ROW_GAP;
-      const colGap = COL_GAP;
       let row = 0;
-      for (let y = this.pegTop; y <= this.pegBottom; y += rowGap, row++) {
-        const off = row % 2 ? colGap / 2 : 0;
-        for (let x = off + colGap / 2; x < W - 8; x += colGap) {
+      for (let y = this.pegTop; y <= this.pegBottom; y += ROW_GAP, row++) {
+        const off = row % 2 ? COL_GAP / 2 : 0;
+        for (let x = off + COL_GAP / 2; x < W - 8; x += COL_GAP) {
           if (x < 32 || x > W - 32) continue; // sin huecos trampa contra la pared
           this.basePegs.push({ x, y, r: 4 });
         }
@@ -185,7 +221,7 @@
       return true;
     }
 
-    /** Reubica trampas al azar: VAR, conos, barreras, arquero y giros de molinetes. */
+    /** Reubica trampas al azar (solo entre rondas, sin pelotas en juego). */
     shuffleTraps() {
       const W = this.W;
       const top = this.pegTop;
@@ -194,7 +230,7 @@
       const place = (rad) => {
         for (let k = 0; k < 80; k++) {
           const x = 66 + rand() * (W - 132);
-          const y = top + 16 + rand() * Math.max(1, (bottom - top) * 0.72 - 16); // trampas lejos de los arcos
+          const y = top + 16 + rand() * Math.max(1, (bottom - top) * 0.72 - 16);
           if (placed.every((p) => Math.hypot(p.x - x, p.y - y) > p.r + rad + 42)) {
             const p = { x, y, r: rad };
             placed.push(p);
@@ -208,7 +244,7 @@
       const np = W > 800 ? 2 : 1;
       for (let i = 0; i < np; i++) {
         const p = place(20);
-        if (p) this.portals.push({ x: p.x, y: p.y, r: 17, ex: 70 + rand() * (W - 140), ey: this.crowdH + 40, flash: 0, exitFlash: 0 });
+        if (p) this.portals.push({ x: p.x, y: p.y, r: 17, ex: 70 + rand() * (W - 200), ey: this.crowdH + 40, flash: 0, exitFlash: 0 });
       }
 
       this.miniBumpers = [];
@@ -232,10 +268,15 @@
         });
       }
 
-      // pegs, sin los pegados a una trampa (evita huecos donde trabarse)
       this.pegs = this.basePegs
         .filter((pg) => placed.every((t) => Math.hypot(pg.x - t.x, pg.y - t.y) > t.r + 34))
         .map((pg) => ({ ...pg, flash: 0 }));
+      this.pegGrid = new Map();
+      for (const pg of this.pegs) {
+        const key = Math.floor(pg.x / CELL) * 1000 + Math.floor(pg.y / CELL);
+        if (!this.pegGrid.has(key)) this.pegGrid.set(key, []);
+        this.pegGrid.get(key).push(pg);
+      }
 
       const len = Math.min(150, W * 0.16);
       this.slider = { len, r: 9, y: this.sliderY, amp: W / 2 - len / 2 - 44, w: 0.9 + rand() * 0.8, phase: rand() * Math.PI * 2, x: W / 2, vx: 0 };
@@ -251,20 +292,9 @@
       s.vx = s.amp * s.w * Math.cos(a);
     }
 
-    _setSealed(sl, v) {
-      if (sl.sealed === v) return;
-      sl.sealed = v;
-      if (v) for (const b of this.balls) if (!b.landed && b.target === sl) b.target = this._pickTarget();
-    }
-
-    sealSlot(id) {
-      const s = this.slots.find((sl) => sl.id === id);
-      if (s) this._setSealed(s, true);
-    }
-
     clearBalls() {
       this.balls = [];
-      this.spawnQueue = [];
+      this.plans = [];
     }
 
     clearLanded() {
@@ -272,175 +302,316 @@
     }
 
     get inFlight() {
-      return this.spawnQueue.length + this.balls.filter((b) => !b.landed).length;
+      return this.plans.length + this.balls.filter((b) => !b.landed).length;
     }
 
-    /** items: [{ id, label, color, meta }] — caen escalonadas */
-    drop(items, gap = 0.32) {
-      items.forEach((it, i) => this.spawnQueue.push({ ...it, delay: i * gap }));
+    get busy() {
+      return this.inFlight > 0;
     }
 
-    _spawn(it) {
-      const r = BALL_R;
-      const target = this._pickTarget();
-      const tx = target ? (target.x0 + target.x1) / 2 : this.W / 2;
-      const rows = Math.max(1, (this.pegBottom - this.pegTop) / ROW_GAP);
-      const reach = Math.min(this.W * 0.3, 380, rows * COL_GAP * 0.9); // sale de una zona amplia alrededor de su arco
-      const near = (s) => Math.abs((s.x0 + s.x1) / 2 - tx) < reach;
-      const closed = this.slots.filter((s) => s.sealed && near(s));
-      this.balls.push({
-        uid: ++this.ballSeq,
-        id: it.id,
-        label: it.label,
-        color: it.color,
-        meta: it.meta,
-        r,
-        x: clamp(tx + (rand() * 2 - 1) * reach, r + 2, this.W - r - 2),
-        y: -r - 10,
-        vx: (rand() - 0.5) * 260,
-        vy: 40 + rand() * 80,
-        rot: rand() * 6,
-        ghost: false, // tras mucho tiempo en juego atraviesa obstáculos hasta su arco
-        still: 0,
-        age: 0,
-        teleports: 0,
-        portalCd: 0,
-        free: 0,      // segundos sin guía (tras chocar una trampa)
-        bestY: -999,  // vigilante de progreso
-        noProg: 0,
-        landed: false,
-        trail: [],
-        target,
-        decoy: closed.length && rand() < DECOY_CHANCE ? closed[Math.floor(rand() * closed.length)] : null,
-      });
+    /* ------------------------------------------------------- mundo determinista */
+
+    _saveWorld() {
+      return {
+        t: this.t,
+        stepCount: this.stepCount,
+        angles: this.spinners.map((s) => s.angle),
+        slots: this.slots.map((s) => [s.sealed, s.pendingSeal, s.door]),
+      };
     }
 
-    /** Casilla destino elegida de forma uniforme entre las abiertas (sorteo justo). */
-    _pickTarget() {
-      const open = this.slots.filter((s) => !s.sealed);
-      const free = this.exclusive ? open.filter((s) => !this.balls.some((b) => !b.landed && b.target === s)) : open;
-      const pool = free.length ? free : open;
-      if (!pool.length) return null;
-      return pool[Math.floor(rand() * pool.length)];
+    _loadWorld(w) {
+      this.t = w.t;
+      this.stepCount = w.stepCount;
+      this.spinners.forEach((s, i) => { s.angle = w.angles[i]; });
+      this.slots.forEach((s, i) => { [s.sealed, s.pendingSeal, s.door] = w.slots[i]; });
+      this._updateSlider();
     }
 
-    /* --------------------------------------------------------------- physics */
-
-    step(dt) {
-      this.t += dt;
-      for (let i = this.spawnQueue.length - 1; i >= 0; i--) {
-        const q = this.spawnQueue[i];
-        q.delay -= dt;
-        if (q.delay <= 0) {
-          this.spawnQueue.splice(i, 1);
-          this._spawn(q);
+    /** Avanza todo lo que no es pelota. schedule: [{ step, slotIndex }] cierres futuros (solo simulación). */
+    _worldStep(dt, schedule) {
+      this.stepCount++;
+      for (const sl of this.slots) {
+        if (sl.pendingSeal) {
+          sl.sealed = true;
+          sl.pendingSeal = false;
         }
       }
-
+      if (schedule) {
+        for (const e of schedule) if (e.step === this.stepCount) this.slots[e.slotIndex].sealed = true;
+      }
+      this.t += dt;
       for (const s of this.spinners) s.angle += s.omega * dt;
       this._updateSlider();
       for (const sl of this.slots) {
         const tgt = sl.sealed ? 1 : 0;
         if (sl.door !== tgt) sl.door = tgt > sl.door ? Math.min(1, sl.door + dt * 2.6) : Math.max(0, sl.door - dt * 2.6);
       }
+    }
 
-      for (const b of this.balls) {
-        b.age += dt;
-        if (b.portalCd > 0) b.portalCd -= dt;
-        if (b.free > 0) b.free -= dt;
-        b.vy += GRAVITY * dt;
-        const aim = b.decoy || b.target;
-        if (!b.landed && aim) {
-          const dx = (aim.x0 + aim.x1) / 2 - b.x;
-          if (b.ghost || b.y > this.dividerTop - 58) {
-            // último tramo: acomoda la pelota dentro de su arco
-            const desired = clamp(dx * 10, -700, 700);
-            b.vx += (desired - b.vx) * Math.min(1, 40 * dt);
-          } else if (b.y > 140 && b.free <= 0) {
-            // deriva leve (los rebotes en los puntitos hacen el resto, ver _pegBounce)
-            const inPegs = b.y >= this.pegTop - 20;
-            const desired = clamp(dx * (inPegs ? 2.4 : 1.5), -320, 320);
-            b.vx += (desired - b.vx) * Math.min(1, (inPegs ? 2.2 : 1.2) * dt);
+    _makeBall(init) {
+      const a = init.angle;
+      return {
+        uid: ++this.ballSeq,
+        id: init.id,
+        label: init.label,
+        color: init.color || '#ffffff',
+        meta: init.meta,
+        r: BALL_R,
+        x: this.cannon.x + Math.cos(a) * BARREL,
+        y: this.cannon.y + Math.sin(a) * BARREL,
+        vx: Math.cos(a) * init.speed,
+        vy: Math.sin(a) * init.speed,
+        rot: 0,
+        rng: makeRng(init.seed),
+        still: 0,
+        age: 0,
+        teleports: 0,
+        portalCd: 0,
+        bestY: -999,
+        noProg: 0,
+        lastPeg: null,
+        landed: false,
+        trail: [],
+        guided: !!init.guided,
+        target: init.target || null,
+      };
+    }
+
+    /* ------------------------------------------------------------- disparo */
+
+    /**
+     * Prepara y programa un disparo. item: { id, label, color, meta }, force: 5–100.
+     * Devuelve una promesa que se resuelve cuando el disparo quedó programado.
+     */
+    shoot(item, force) {
+      const plan = { item, force, spawnStep: this.stepCount + SPAWN_DELAY, ready: false };
+      this.plans.push(plan);
+      this.cannon.target = null;
+      return new Promise((resolve) => {
+        const schedule = [];
+        if (this.sealOnLand) {
+          for (const p of this.plans) if (p.ready && p.landStep) schedule.push({ step: p.landStep + 1, slotIndex: p.slotIndex });
+          for (const b of this.balls) if (!b.landed && b.plan && b.plan.landStep) schedule.push({ step: b.plan.landStep + 1, slotIndex: b.plan.slotIndex });
+        }
+        // destino sorteado de forma uniforme entre los arcos que seguirán abiertos
+        const busy = new Set(schedule.map((e) => e.slotIndex));
+        if (this.exclusive) {
+          for (const p of this.plans) if (p !== plan && p.ready) busy.add(p.slotIndex);
+          for (const b of this.balls) if (!b.landed && b.plan) busy.add(b.plan.slotIndex);
+        }
+        const open = this.slots.filter((s) => !s.sealed && !s.pendingSeal && !busy.has(s.index));
+        const pool = open.length ? open : this.slots.filter((s) => !s.sealed && !s.pendingSeal);
+        const target = pool.length ? pool[Math.floor(rand() * pool.length)] : this.slots[0];
+        plan.slotIndex = target.index;
+
+        // mundo en el instante de la salida
+        const live = this._saveWorld();
+        this.simulating = true;
+        while (this.stepCount < plan.spawnStep - 1) this._worldStep(DT, schedule);
+        const atSpawn = this._saveWorld();
+        this._loadWorld(live);
+        this.simulating = false;
+
+        const base = speedFor(force);
+        let tries = 0;
+        const finish = (cand, guided) => {
+          plan.angle = cand.angle;
+          plan.speed = cand.speed;
+          plan.seed = cand.seed;
+          plan.guided = guided;
+          plan.target = target;
+          plan.landStep = guided ? null : cand.landStep;
+          plan.atSpawn = atSpawn;
+          plan.schedule = schedule;
+          if (this.sealOnLand && !guided) {
+            // las demás ya fueron verificadas contra este cierre: lo suman a su calendario
+            const extra = { step: cand.landStep + 1, slotIndex: target.index };
+            for (const p of this.plans) if (p !== plan && p.ready && p.schedule) p.schedule.push(extra);
+            for (const b of this.balls) if (!b.landed && b.plan && b.plan.schedule) b.plan.schedule.push(extra);
           }
+          plan.tries = tries;
+          plan.ready = true;
+          this.cannon.target = cand.angle;
+          resolve(plan);
+        };
+        const chunk = () => {
+          if (!this.plans.includes(plan)) return resolve(null); // cancelado
+          const t0 = (global.performance || Date).now();
+          while ((global.performance || Date).now() - t0 < 14) {
+            if (tries >= MAX_CANDIDATES) {
+              // muy raro: no apareció una trayectoria exacta → disparo guiado suave
+              return finish({ angle: (AIM_MIN + AIM_MAX) / 2, speed: base, seed: (rand() * 2 ** 32) >>> 0 }, true);
+            }
+            tries++;
+            const cand = {
+              angle: AIM_MIN + rand() * (AIM_MAX - AIM_MIN),
+              // si cuesta encontrarla, se permite un poco más de variación de velocidad (±12 %)
+              speed: base * (tries < 400 ? 0.97 + rand() * 0.06 : 0.88 + rand() * 0.24),
+              seed: (rand() * 2 ** 32) >>> 0,
+            };
+            const res = this._simulate(cand, atSpawn, schedule);
+            if (res && res.slotIndex === target.index && this._othersUnaffected(plan, res.landStep, target.index)) {
+              cand.landStep = res.landStep;
+              return finish(cand, false);
+            }
+          }
+          setTimeout(chunk, 0);
+        };
+        chunk();
+      });
+    }
+
+    /**
+     * Si este disparo va a cerrar un arco, verifica que ese cierre no cambie el
+     * recorrido de las pelotas que ya están en juego o programadas.
+     */
+    _othersUnaffected(plan, landStep, slotIndex) {
+      if (!this.sealOnLand) return true;
+      const extra = { step: landStep + 1, slotIndex };
+      const others = [
+        ...this.plans.filter((p) => p !== plan && p.ready && !p.guided),
+        ...this.balls.filter((b) => !b.landed && b.plan && !b.plan.guided).map((b) => b.plan),
+      ];
+      for (const o of others) {
+        if (o.landStep <= landStep) continue; // ya habrá entrado antes del cierre
+        const res = this._simulate({ angle: o.angle, speed: o.speed, seed: o.seed }, o.atSpawn, [...o.schedule, extra]);
+        if (!res || res.slotIndex !== o.slotIndex || res.landStep !== o.landStep) return false;
+      }
+      return true;
+    }
+
+    /** Simula una pelota sola desde el mundo dado. Devuelve { slotIndex, landStep } o null. */
+    _simulate(cand, world, schedule) {
+      const live = this._saveWorld();
+      this.simulating = true;
+      this._loadWorld(world);
+      let ball = null;
+      let res = null;
+      for (let i = 0; i < MAX_SIM_STEPS; i++) {
+        this._worldStep(DT, schedule);
+        if (!ball) ball = this._makeBall({ ...cand });
+        this._stepBall(ball, DT);
+        if (ball.landed) {
+          res = { slotIndex: ball.slotIndex, landStep: this.stepCount };
+          break;
         }
-        const sp = Math.hypot(b.vx, b.vy);
-        if (sp > MAX_SPEED) {
-          b.vx *= MAX_SPEED / sp;
-          b.vy *= MAX_SPEED / sp;
+      }
+      this._loadWorld(live);
+      this.simulating = false;
+      return res;
+    }
+
+    /* --------------------------------------------------------------- physics */
+
+    step(dt) {
+      this._worldStep(dt, null);
+      for (let i = this.plans.length - 1; i >= 0; i--) {
+        const p = this.plans[i];
+        if (p.ready && p.spawnStep === this.stepCount) {
+          this.plans.splice(i, 1);
+          const b = this._makeBall({ ...p.item, angle: p.angle, speed: p.speed, seed: p.seed, guided: p.guided, target: p.target });
+          b.plan = p;
+          this.balls.push(b);
+          this.cannon.recoil = 1;
+          this.cannon.flash = 1;
+          this._smoke(b.x, b.y, p.angle);
         }
+      }
+      for (const b of this.balls) this._stepBall(b, dt);
+    }
+
+    _stepBall(b, dt) {
+      if (b.landed) {
+        b.vy += GRAVITY * dt;
         b.x += b.vx * dt;
         b.y += b.vy * dt;
-        b.rot += (b.vx / b.r) * dt;
-      }
-
-      for (let iter = 0; iter < 2; iter++) {
-        for (const b of this.balls) this._collideStatics(b);
-        this._collideBalls();
-      }
-
-      for (const b of this.balls) {
+        for (let k = 0; k < 2; k++) this._collideWalls(b);
         b.x = clamp(b.x, b.r, this.W - b.r);
         if (b.y > this.floorY - b.r) {
           b.y = this.floorY - b.r;
           if (b.vy > 0) b.vy *= -0.25;
         }
-        if (b.landed) continue;
+        b.vx *= 0.995;
+        return;
+      }
+      const rng = b.rng;
+      b.age += dt;
+      if (b.portalCd > 0) b.portalCd -= dt;
+      b.vy += GRAVITY * dt;
+      if (b.guided && b.target) {
+        // solo en el caso rarísimo de no encontrar una trayectoria exacta
+        const dx = (b.target.x0 + b.target.x1) / 2 - b.x;
+        const desired = clamp(dx * (b.y > this.dividerTop - 60 ? 10 : 2.4), -700, 700);
+        b.vx += (desired - b.vx) * Math.min(1, (b.y > this.dividerTop - 60 ? 40 : 2.5) * dt);
+      }
+      const sp = Math.hypot(b.vx, b.vy);
+      if (sp > MAX_SPEED) {
+        b.vx *= MAX_SPEED / sp;
+        b.vy *= MAX_SPEED / sp;
+      }
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.rot += (b.vx / b.r) * dt;
 
-        // anti-atascos: quieta medio segundo → empujón
-        const sp = Math.hypot(b.vx, b.vy);
-        if (sp < 40) b.still += dt;
-        else b.still = Math.max(0, b.still - dt * 0.5);
+      for (let k = 0; k < 2; k++) this._collideStatics(b);
 
-        const inSlotZone = b.y > this.dividerTop + b.r + 2;
-        const onPile = b.y > this.dividerTop - b.r * 3 && b.still > 0.35; // sobre otras pelotas ya caídas
-        if ((inSlotZone || onPile) && this.slots.length) {
-          const idx = clamp(Math.floor(b.x / this.slotW), 0, this.slots.length - 1);
-          const slot = this.slots[idx];
-          if (slot.sealed) {
-            // se coló en un arco cerrado: la escupe hacia arriba
-            b.y = this.dividerTop - b.r - 10;
-            b.vy = -900;
-            b.vx = (rand() - 0.5) * 400;
-            b.decoy = null;
-            b.still = 0;
-            slot.doorFlash = 1;
-            continue;
-          }
-          b.landed = true;
-          b.slotId = slot.id;
+      b.x = clamp(b.x, b.r, this.W - b.r);
+      if (b.y > this.floorY - b.r) {
+        b.y = this.floorY - b.r;
+        if (b.vy > 0) b.vy *= -0.25;
+      }
+
+      const speed = Math.hypot(b.vx, b.vy);
+      if (speed < 40) b.still += dt;
+      else b.still = Math.max(0, b.still - dt * 0.5);
+
+      const inSlotZone = b.y > this.dividerTop + b.r + 2;
+      const onPile = b.y > this.dividerTop - b.r * 3 && b.still > 0.35;
+      if ((inSlotZone || onPile) && this.slots.length) {
+        const idx = clamp(Math.floor(b.x / this.slotW), 0, this.slots.length - 1);
+        const slot = this.slots[idx];
+        if (slot.sealed) {
+          // se coló en un arco cerrado: la escupe hacia arriba
+          b.y = this.dividerTop - b.r - 10;
+          b.vy = -900;
+          b.vx = (rng() - 0.5) * 400;
+          b.still = 0;
+          this._flash(slot, 'doorFlash');
+          return;
+        }
+        b.landed = true;
+        b.slotIndex = idx;
+        b.slotId = slot.id;
+        if (this.sealOnLand) slot.pendingSeal = true;
+        if (!this.simulating) {
           slot.flash = 1;
           slot.flashColor = b.color;
           this._burst(b.x, b.y, b.color);
           this.floaters.push({ x: (slot.x0 + slot.x1) / 2, y: this.dividerTop - 18, life: 1.3, text: '¡GOL!' });
           this.onLand(b, slot);
-          if (this.paused) return;
-          continue;
         }
-
-        if (b.still > 0.5) {
-          b.vx = (rand() < 0.5 ? -1 : 1) * (200 + rand() * 140);
-          b.vy = -260;
-          b.still = 0;
-          b.free = 0.4;
-        }
-        if (b.decoy && b.age > 10) b.decoy = null;
-        // si no baja en un rato, se suelta la guía y se le da un empujón
-        if (b.y > b.bestY + 20) {
-          b.bestY = b.y;
-          b.noProg = 0;
-        } else if ((b.noProg += dt) > 1.4) {
-          b.noProg = 0;
-          b.free = 0.9;
-          b.vx = (rand() < 0.5 ? -1 : 1) * (220 + rand() * 160);
-          b.vy = Math.min(b.vy, -180);
-        }
-        // último recurso: demasiado tiempo en juego → cae directo a su arco
-        if (b.age > 14 && b.target && !b.ghost) {
-          b.ghost = true;
-          b.free = 0;
-          b.decoy = null;
-        }
+        return;
       }
+
+      // anti-atascos (deterministas: usan el azar propio de la pelota)
+      if (b.still > 0.5) {
+        b.vx = (rng() < 0.5 ? -1 : 1) * (200 + rng() * 140);
+        b.vy = -260;
+        b.still = 0;
+      }
+      if (b.y > b.bestY + 20) {
+        b.bestY = b.y;
+        b.noProg = 0;
+      } else if ((b.noProg += dt) > 1.6) {
+        b.noProg = 0;
+        b.vx = (rng() < 0.5 ? -1 : 1) * (220 + rng() * 160);
+        b.vy = Math.min(b.vy, -180);
+      }
+    }
+
+    _flash(o, key = 'flash') {
+      if (!this.simulating) o[key] = 1;
     }
 
     _capsule(b, ax, ay, bx, by, r, e, mov, kick) {
@@ -496,58 +667,78 @@
       return true;
     }
 
-    _collideStatics(b) {
+    _collideWalls(b) {
       for (const s of this.segments) this._capsule(b, s.ax, s.ay, s.bx, s.by, s.r, s.e);
-      if (b.ghost && !b.landed) return;
+      if (b.y > this.dividerTop - b.r - 6) {
+        const i = Math.round(b.x / this.slotW);
+        for (const j of [i - 1, i]) {
+          const d = this.dividers[j];
+          if (d) this._capsule(b, d.ax, d.ay, d.bx, d.by, d.r, d.e);
+        }
+      }
+    }
+
+    _collideStatics(b) {
+      const rng = b.rng;
+      this._collideWalls(b);
+
+      // cuerpo del cañón
+      this._circle(b, this.cannon.x, this.cannon.y, 24, 0.5);
 
       // puertas de arcos cerrados: solo desde arriba, y rebotan hacia arriba
-      if (!b.landed && b.y < this.dividerTop + 4) {
+      if (b.y < this.dividerTop + 4 && b.y > this.dividerTop - b.r - 12) {
         const y = this.dividerTop;
-        for (const sl of this.slots) {
-          if (sl.door <= 0.02 || b.x < sl.x0 - b.r || b.x > sl.x1 + b.r) continue;
+        const i = Math.floor(b.x / this.slotW);
+        for (const j of [i - 1, i, i + 1]) {
+          const sl = this.slots[j];
+          if (!sl || sl.door <= 0.02) continue;
           const half = ((sl.x1 - sl.x0) / 2 - 2) * sl.door;
           const hitL = this._capsule(b, sl.x0 + 2, y, sl.x0 + 2 + half, y, 5, 0.5);
           const hitR = this._capsule(b, sl.x1 - 2 - half, y, sl.x1 - 2, y, 5, 0.5);
           if ((hitL || hitR) && sl.door > 0.85 && b.vy > -300) {
-            b.vy = -(650 + rand() * 380);
-            b.vx += (rand() - 0.5) * 360;
-            sl.doorFlash = 1;
-            if (b.decoy === sl) b.decoy = null;
+            b.vy = -(650 + rng() * 380);
+            b.vx += (rng() - 0.5) * 360;
+            this._flash(sl, 'doorFlash');
             this._burst(b.x, y - 4, T.red, 12);
           }
         }
       }
 
+      // puntitos (búsqueda por grilla espacial)
       if (b.y > this.pegTop - 30 && b.y < this.dividerTop) {
-        for (const p of this.pegs) {
-          if (Math.abs(p.y - b.y) > 20 || Math.abs(p.x - b.x) > 20) continue;
-          if (this._circle(b, p.x, p.y, p.r, 0.6)) {
-            p.flash = 1;
-            if (b.lastPeg !== p) {
-              b.lastPeg = p;
-              this._pegBounce(b);
+        const cx = Math.floor(b.x / CELL);
+        const cy = Math.floor(b.y / CELL);
+        for (let gx = cx - 1; gx <= cx + 1; gx++) {
+          for (let gy = cy - 1; gy <= cy + 1; gy++) {
+            const cell = this.pegGrid.get(gx * 1000 + gy);
+            if (!cell) continue;
+            for (const p of cell) {
+              if (this._circle(b, p.x, p.y, p.r, 0.6)) {
+                this._flash(p);
+                if (b.lastPeg !== p) {
+                  b.lastPeg = p;
+                  // rebote de pinball: algo de efecto al azar, nunca cae "limpia" ni rebota muy alto
+                  b.vx += (rng() - 0.5) * 150;
+                  if (Math.abs(b.vx) < 60) b.vx = (rng() < 0.5 ? -1 : 1) * (60 + rng() * 120);
+                  if (b.vy < -160) b.vy *= 0.45;
+                }
+              }
             }
           }
         }
       }
 
       for (const bu of this.bumpers) {
-        if (this._circle(b, bu.x, bu.y, bu.r, 0.7, null, 180 + rand() * 220)) bu.flash = 1;
+        if (this._circle(b, bu.x, bu.y, bu.r, 0.7, null, 180 + rng() * 220)) this._flash(bu);
       }
       for (const mb of this.miniBumpers) {
-        if (this._circle(b, mb.x, mb.y, mb.r, 0.7, null, 200 + rand() * 260)) {
-          mb.flash = 1;
-          b.free = 0.35;
-        }
+        if (this._circle(b, mb.x, mb.y, mb.r, 0.7, null, 200 + rng() * 260)) this._flash(mb);
       }
       for (const df of this.deflectors) {
-        if (this._capsule(b, df.ax, df.ay, df.bx, df.by, df.r, 0.8, null, 90)) {
-          df.flash = 1;
-          b.free = 0.35;
-        }
+        if (this._capsule(b, df.ax, df.ay, df.bx, df.by, df.r, 0.8, null, 90)) this._flash(df);
       }
-
       for (const s of this.spinners) {
+        if (Math.abs(b.x - s.cx) > s.len / 2 + 20 || Math.abs(b.y - s.cy) > s.len / 2 + 20) continue;
         for (let k = 0; k < 2; k++) {
           const a = s.angle + (k * Math.PI) / 2;
           const c = Math.cos(a) * s.len * 0.5;
@@ -555,32 +746,25 @@
           this._capsule(b, s.cx - c, s.cy - sn, s.cx + c, s.cy + sn, s.r, 0.6, s);
         }
       }
-
       const sl = this.slider;
       this._capsule(b, sl.x - sl.len / 2, sl.y, sl.x + sl.len / 2, sl.y, sl.r, 0.6, sl);
 
-      // portales VAR: teletransportan la pelota arriba (máx. 2 veces)
-      if (!b.landed && b.teleports < 2 && b.portalCd <= 0) {
+      // VAR: teletransporta la pelota arriba (máx. 2 veces)
+      if (b.teleports < 2 && b.portalCd <= 0) {
         for (const p of this.portals) {
-          const tc = b.target ? (b.target.x0 + b.target.x1) / 2 : p.ex;
-          if (Math.abs(p.ex - tc) > Math.min(this.W * 0.3, 380)) {
-            // el VAR "revisa y sigue": rebota como un bumper
-            if (this._circle(b, p.x, p.y, p.r - 2, 0.6, null, 150)) p.flash = 1;
-            continue;
-          }
           if (Math.hypot(b.x - p.x, b.y - p.y) < p.r) {
             this._burst(p.x, p.y, T.var, 14);
-            b.x = clamp(p.ex + (rand() - 0.5) * 24, b.r + 2, this.W - b.r - 2);
+            b.x = clamp(p.ex + (rng() - 0.5) * 24, b.r + 2, this.W - b.r - 2);
             b.y = p.ey;
-            b.vx = (rand() - 0.5) * 520;
-            b.vy = -120 - rand() * 220;
+            b.vx = (rng() - 0.5) * 520;
+            b.vy = -120 - rng() * 220;
             b.trail = [];
             b.teleports++;
             b.bestY = b.y;
             b.noProg = 0;
             b.portalCd = 0.6;
-            p.flash = 1;
-            p.exitFlash = 1;
+            this._flash(p);
+            this._flash(p, 'exitFlash');
             this._burst(b.x, b.y, T.var, 14);
             break;
           }
@@ -588,73 +772,22 @@
       }
     }
 
-    /**
-     * Rebote en un puntito: la pelota sale para un costado al azar, pero la
-     * moneda está cargada hacia su arco según cuánto le falta y cuántas filas
-     * quedan. Así zigzaguea como en un pinball y aun así el sorteo es parejo.
-     */
-    _pegBounce(b) {
-      // El rebote ya es físico (reflejo en _circle). Acá solo se decide de qué
-      // lado del puntito "pegó": si conviene el otro lado, se espeja la
-      // velocidad lateral, como si hubiera tocado el borde opuesto del puntito.
-      const aim = b.decoy || b.target;
-      if (Math.abs(b.vx) < 60) b.vx = (rand() < 0.5 ? -1 : 1) * (60 + rand() * 120); // nunca cae "limpia" sobre un puntito
-      if (b.vy < -160) b.vy *= 0.45; // como en un pachinko: rebota, pero sigue bajando
-      if (!aim) return;
-      const dx = (aim.x0 + aim.x1) / 2 - b.x;
-      const rowsLeft = Math.max(1, (this.pegBottom - b.y) / ROW_GAP + 1);
-      const inside = Math.abs(dx) < (aim.x1 - aim.x0) * 0.25;
-      const urgency = clamp(Math.abs(dx) / (rowsLeft * COL_GAP * 0.4), 0, 1);
-      const pToward = inside ? 0.5 : 0.55 + 0.43 * urgency;
-      const wantDir = rand() < pToward ? Math.sign(dx) || 1 : -(Math.sign(dx) || 1);
-      if (Math.sign(b.vx) !== wantDir) b.vx = -b.vx;
-      if (!inside && wantDir === Math.sign(dx)) {
-        // si está lejos y quedan pocas filas, el rebote sale con algo más de fuerza
-        const tLeft = (rowsLeft * ROW_GAP) / Math.max(b.vy, 260) + 0.1;
-        const need = Math.abs(dx) / tLeft;
-        const mag = Math.abs(b.vx);
-        if (need > mag) b.vx = wantDir * Math.min(mag + (need - mag) * 0.6, 650);
-      }
-    }
-
-    _collideBalls() {
-      const bs = this.balls;
-      for (let i = 0; i < bs.length; i++) {
-        for (let j = i + 1; j < bs.length; j++) {
-          const a = bs[i];
-          const c = bs[j];
-          const dx = c.x - a.x;
-          const dy = c.y - a.y;
-          const R = a.r + c.r;
-          const d2 = dx * dx + dy * dy;
-          if (d2 >= R * R || d2 === 0) continue;
-          const d = Math.sqrt(d2);
-          const nx = dx / d;
-          const ny = dy / d;
-          const ov = (R - d) / 2;
-          a.x -= nx * ov;
-          a.y -= ny * ov;
-          c.x += nx * ov;
-          c.y += ny * ov;
-          const vn = (c.vx - a.vx) * nx + (c.vy - a.vy) * ny;
-          if (vn < 0) {
-            const jimp = (-(1 + 0.6) * vn) / 2;
-            a.vx -= jimp * nx;
-            a.vy -= jimp * ny;
-            c.vx += jimp * nx;
-            c.vy += jimp * ny;
-          }
-        }
-      }
-    }
-
     _burst(x, y, color, count = 26) {
-      if (!this.ctx) return;
+      if (!this.ctx || this.simulating) return;
       const cols = [color, T.yellow, '#ffffff'];
       for (let i = 0; i < count; i++) {
         const a = rand() * Math.PI * 2;
         const s = 120 + rand() * 320;
         this.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 200, life: 0.7 + rand() * 0.5, color: cols[i % 3], rot: rand() * 6 });
+      }
+    }
+
+    _smoke(x, y, angle) {
+      if (!this.ctx) return;
+      for (let i = 0; i < 22; i++) {
+        const a = angle + (rand() - 0.5) * 0.9;
+        const s = 60 + rand() * 260;
+        this.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.5 + rand() * 0.5, color: i % 3 ? '#e8e8e8' : '#ffd400', rot: rand() * 6, smoke: true });
       }
     }
 
@@ -678,7 +811,6 @@
       this.ox = (w - this.W * this.scale) / 2;
       this.oy = (h - this.H * this.scale) / 2;
 
-      // si la forma de la pantalla cambió bastante, rearmar para aprovecharla
       if (fromLayout !== true) {
         const aspect = (w - pad * 2) / (h - pad * 2);
         if (Math.abs(aspect - this.viewAspect) / this.viewAspect > 0.08) {
@@ -689,12 +821,17 @@
     }
 
     _relayout(aspect) {
-      if (this.inFlight > 0) {
+      if (this.busy) {
         this._relayoutTimer = setTimeout(() => this._relayout(aspect), 600);
         return;
       }
       this.viewAspect = aspect;
-      this.setSlots(this.slots.map((s) => ({ id: s.id, label: s.label, sealed: s.sealed })), true);
+      this.setSlots(this.slots.map((s) => ({ id: s.id, label: s.label, sealed: s.sealed || s.pendingSeal })), true);
+    }
+
+    /** ¿Hay un disparo todavía en preparación que debe salir en el próximo paso? */
+    _blocked() {
+      return this.plans.some((p) => !p.ready && p.spawnStep <= this.stepCount + 1);
     }
 
     _frame(t) {
@@ -704,6 +841,10 @@
         this.acc += realDt * this.timeScale;
         let steps = 0;
         while (this.acc >= DT && steps < 60 && !this.paused) {
+          if (this._blocked()) {
+            this.acc = Math.min(this.acc, DT);
+            break;
+          }
           this.step(DT);
           this.acc -= DT;
           steps++;
@@ -718,9 +859,26 @@
           }
         }
       }
+      this._animCannon(realDt);
       this._decay(realDt);
       this.render();
       requestAnimationFrame(this._frame);
+    }
+
+    _animCannon(dt) {
+      const c = this.cannon;
+      c.wobble += dt;
+      let goal = c.target;
+      if (goal == null) {
+        // apuntando: barre de un lado a otro mientras decide
+        const mid = (AIM_MIN + AIM_MAX) / 2;
+        const sweep = (AIM_MAX - AIM_MIN) / 2;
+        goal = this.plans.some((p) => !p.ready) ? mid + Math.sin(c.wobble * 9) * sweep : mid + Math.sin(c.wobble * 0.8) * sweep * 0.5;
+      }
+      c.angle += (goal - c.angle) * Math.min(1, dt * 10);
+      c.recoil = Math.max(0, c.recoil - dt * 4);
+      c.flash = Math.max(0, c.flash - dt * 5);
+      if (c.target != null && !this.plans.length) c.target = null;
     }
 
     _decay(dt) {
@@ -745,7 +903,12 @@
           this.particles.splice(i, 1);
           continue;
         }
-        p.vy += 900 * dt;
+        if (p.smoke) {
+          p.vx *= 1 - dt * 3;
+          p.vy = p.vy * (1 - dt * 3) - 40 * dt;
+        } else {
+          p.vy += 900 * dt;
+        }
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.rot += dt * 8;
@@ -756,6 +919,78 @@
         f.y -= dt * 40;
         if (f.life <= 0) this.floaters.splice(i, 1);
       }
+    }
+
+    /** Cañón a la derecha con medidor de fuerza. */
+    _renderCannon(ctx) {
+      const c = this.cannon;
+      // medidor de fuerza
+      if (this.aim.active) {
+        const gx = this.W - 22;
+        const gy = c.y + 40;
+        const gh = Math.min(220, this.pegTop - gy - 10);
+        const f = clamp(this.aim.force, 0, 100) / 100;
+        roundRect(ctx, gx - 9, gy, 18, gh, 6);
+        ctx.fillStyle = '#000';
+        ctx.fill();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        const g = ctx.createLinearGradient(0, gy + gh, 0, gy);
+        g.addColorStop(0, '#2f9e4f');
+        g.addColorStop(0.55, '#ffd400');
+        g.addColorStop(1, '#e63946');
+        ctx.fillStyle = g;
+        roundRect(ctx, gx - 6, gy + 3 + (gh - 6) * (1 - f), 12, (gh - 6) * f, 4);
+        ctx.fill();
+        ctx.font = `900 20px ${T.display}`;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = T.ink;
+        const ty = gy + 3 + (gh - 6) * (1 - f);
+        ctx.strokeText(`${Math.round(this.aim.force)}%`, gx - 14, ty);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(`${Math.round(this.aim.force)}%`, gx - 14, ty);
+      }
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.angle);
+      ctx.translate(-c.recoil * 12, 0);
+      // fogonazo
+      if (c.flash > 0) {
+        ctx.fillStyle = `rgba(255,212,0,${c.flash})`;
+        ctx.beginPath();
+        ctx.arc(BARREL + 8, 0, 18 * c.flash + 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      roundRect(ctx, 0, -14, BARREL + 6, 28, 8);
+      ctx.fillStyle = '#2b2f2c';
+      ctx.fill();
+      ctx.strokeStyle = T.ink;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = T.yellow;
+      ctx.fillRect(BARREL - 10, -14, 8, 28);
+      ctx.fillRect(20, -14, 6, 28);
+      roundRect(ctx, BARREL - 2, -17, 10, 34, 4);
+      ctx.fillStyle = '#3a3f3b';
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      // base
+      ctx.fillStyle = T.red;
+      ctx.strokeStyle = T.ink;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     }
 
     render() {
@@ -780,6 +1015,7 @@
       this._renderPegs(ctx);
       this._renderTraps(ctx);
       this._renderBalls(ctx);
+      this._renderCannon(ctx);
       this._renderCrowd(ctx);
       this._renderParticles(ctx);
       this._renderFloaters(ctx);
@@ -791,7 +1027,7 @@
         ctx.font = `800 44px ${T.display}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(this.emptyMessage || 'Agregá casillas (B) para armar la cancha', W / 2, H / 2);
+        ctx.fillText(this.emptyMessage || 'Agregá arcos (B) para armar la cancha', W / 2, H / 2);
       }
       ctx.restore();
 
@@ -1235,6 +1471,15 @@
 
     _renderParticles(ctx) {
       for (const p of this.particles) {
+        if (p.smoke) {
+          ctx.globalAlpha = clamp(p.life / 0.6, 0, 1) * 0.8;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 4 + (1 - p.life) * 14, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          continue;
+        }
         ctx.save();
         ctx.globalAlpha = clamp(p.life / 0.8, 0, 1);
         ctx.translate(p.x, p.y);

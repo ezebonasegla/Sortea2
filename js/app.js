@@ -237,6 +237,15 @@
     board.timeScale = c.speed;
     board.exclusive = c.removeB;
   }
+  function paintForceMode() {
+    $$('#cfg-force-mode button').forEach((b) => b.classList.toggle('active', b.dataset.mode === (state.config.forceMode || 'choose')));
+  }
+  $$('#cfg-force-mode button').forEach((b) => b.addEventListener('click', () => {
+    state.config.forceMode = b.dataset.mode;
+    save();
+    paintForceMode();
+  }));
+  paintForceMode();
   cfgA.addEventListener('change', () => { state.config.removeA = cfgA.checked; save(); updateControls(); });
   cfgB.addEventListener('change', () => { state.config.removeB = cfgB.checked; board.exclusive = cfgB.checked; save(); updateControls(); });
   cfgSpeed.addEventListener('input', () => {
@@ -286,6 +295,10 @@
     const pre = validPending().map((id) => state.a.find((o) => o.id === id));
       renderNextUp(pre);
     }
+    const aimEl = $('#aim');
+    aimEl.hidden = !aiming;
+    $('.stage-info').hidden = !!aiming;
+    btn.hidden = roundActive;
     if (spinning) {
       btn.disabled = true;
       return;
@@ -443,12 +456,14 @@
     const close = () => {
       spinning = false;
       drawState = null;
-      pending = final.map((o) => o.id);
-      renderNextUp(final);
+      if (typeof then !== 'function') {
+        pending = final.map((o) => o.id);
+        renderNextUp(final);
+      }
       updateControls();
       timer = setTimeout(() => {
         ov.hidden = true;
-        if (typeof then === 'function') then(); // Patear sin sorteo previo: sortea y patea
+        if (typeof then === 'function') then(final); // arranca la ronda con las elegidas
       }, st.skipping ? 0 : 1100);
     };
     const next = () => {
@@ -494,6 +509,12 @@
     else $('#draw-overlay').hidden = true;
   });
 
+  /* Patear: la cinta sortea quién(es) patean y después cada uno dispara con el cañón. */
+  let shotQueue = [];     // pateadores que todavía no dispararon en esta ronda
+  let aiming = null;      // { person, order }
+  let firing = false;     // el cañón está apuntando (calculando)
+  let rollTimer = 0;
+
   function launch() {
     if (roundActive || spinning || !$('#result-modal').hidden || !$('#bulk-modal').hidden) return;
     if (!activeA().length || !activeB().length) {
@@ -501,25 +522,101 @@
       return;
     }
     $('#draw-overlay').hidden = true;
-    const pre = validPending().map((id) => state.a.find((o) => o.id === id));
-    // no se patea sin sortear: si no hay pelotas sorteadas, primero corre la cinta
-    if (!pre.length) return drawBalls(launch);
-    const picks = pre;
-    const k = picks.length;
-    pending = [];
-    renderNextUp([]);
+    drawBalls(startRound);
+  }
 
+  function startRound(picks) {
+    const k = picks.length;
+    if (!k) return;
     roundActive = true;
     roundIndex = ++state.round;
     roundSize = k;
     inFlight = k;
     board.clearLanded();
-    board.shuffleTraps(); // trampas en lugares nuevos en cada lanzamiento
+    board.shuffleTraps(); // trampas en lugares nuevos en cada ronda
     board.exclusive = state.config.removeB;
-    board.drop(picks.map((o, i) => ({ id: o.id, label: o.label, color: o.color, meta: { order: i + 1 } })));
+    board.sealOnLand = state.config.removeB;
+    shotQueue = picks.map((o, i) => ({ person: o, order: i + 1 }));
     save();
-    updateControls();
+    nextShooter();
   }
+
+  function nextShooter() {
+    const turn = shotQueue.shift();
+    if (!turn) {
+      aiming = null;
+      board.aim.active = false;
+      updateControls();
+      return;
+    }
+    aiming = turn;
+    const o = turn.person;
+    $('#aim-dot').style.background = o.color;
+    $('#aim-label').textContent = o.label;
+    $('#aim-n').textContent = roundSize > 1 ? `${turn.order} de ${roundSize}` : '';
+    const nameEl = $('#aim-name');
+    nameEl.style.animation = 'none';
+    void nameEl.offsetWidth;
+    nameEl.style.animation = '';
+    setForce(state.config.lastForce || 50);
+    board.aim.active = true;
+    updateControls();
+    if (state.config.forceMode === 'random') setTimeout(() => fire(null), 700);
+    else setTimeout(() => $('#aim-fire').focus(), 50);
+  }
+
+  function setForce(v) {
+    const f = Math.max(5, Math.min(100, Math.round(v / 5) * 5));
+    $('#aim-range').value = f;
+    $('#aim-out').textContent = `${f}%`;
+    board.aim.force = f;
+    return f;
+  }
+
+  /** Dispara al pateador actual. force null = aleatoria (la decide el juego, de a 5 %). */
+  function fire(force) {
+    if (!aiming || firing) return;
+    const turn = aiming;
+    const random = force == null;
+    firing = true;
+    $('#aim').classList.add('busy');
+    const go = (f) => {
+      if (!random) {
+        state.config.lastForce = f;
+        save();
+      }
+      $('#status').textContent = 'Apuntando…';
+      const o = turn.person;
+      board.shoot({ id: o.id, label: o.label, color: o.color, meta: { order: turn.order, force: f, random } }, f).then(() => {
+        firing = false;
+        $('#aim').classList.remove('busy');
+        $('#aim-out').classList.remove('rolling');
+        nextShooter();
+      });
+    };
+    if (!random) return go(setForce(force));
+    // fuerza aleatoria: el medidor gira y frena en un valor al azar
+    const final = (1 + rnd(20)) * 5;
+    const out = $('#aim-out');
+    out.classList.add('rolling');
+    let n = 0;
+    const roll = () => {
+      if (n++ < 14) {
+        setForce((1 + rnd(20)) * 5);
+        rollTimer = setTimeout(roll, 40 + n * 12);
+      } else {
+        setForce(final);
+        out.classList.remove('rolling');
+        rollTimer = setTimeout(() => go(final), 350);
+      }
+    };
+    roll();
+  }
+
+  $('#aim-range').addEventListener('input', (e) => setForce(+e.target.value));
+  $$('.aim-step').forEach((b) => b.addEventListener('click', () => setForce(+$('#aim-range').value + +b.dataset.f)));
+  $('#aim-fire').addEventListener('click', () => fire(+$('#aim-range').value));
+  $('#aim-random').addEventListener('click', () => fire(null));
 
   function onLand(ball, slot) {
     const a = state.a.find((o) => o.id === ball.id);
@@ -539,9 +636,11 @@
       time: Date.now(),
       removedA: false,
       removedB: false,
+      force: ball.meta ? ball.meta.force : null,
+      randomForce: ball.meta ? !!ball.meta.random : false,
     };
     if (state.config.removeA && a && !a.out) { a.out = true; res.removedA = true; }
-    if (state.config.removeB && b && !b.out) { b.out = true; res.removedB = true; board.sealSlot(slot.id); }
+    if (state.config.removeB && b && !b.out) { b.out = true; res.removedB = true; }
     state.history.push(res);
     inFlight--;
     save();
@@ -554,7 +653,7 @@
   }
 
   function endRoundIfDone() {
-    if (!roundActive || inFlight > 0 || currentResult) return;
+    if (!roundActive || inFlight > 0 || currentResult || aiming || shotQueue.length) return;
     roundActive = false;
     if (boardDirty) syncBoard();
     updateControls();
@@ -590,6 +689,7 @@
     $('#result-badges').innerHTML = badges.join('');
 
     const stats = [
+      ['Fuerza', r.force != null ? `${r.force}%${r.randomForce ? ' (aleatoria)' : ''}` : '—'],
       ['Hora', fmtTime(r.time)],
       ['Arco', `${r.slotNum} de ${r.slotCount}`],
       ['Veces que salió esta A', timesA],
@@ -804,6 +904,23 @@
     if (e.key === 'Escape' && openDrawer) {
       setDrawer(null);
       return;
+    }
+    if (aiming && !firing) {
+      const step = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5 }[e.key];
+      if (step) {
+        e.preventDefault();
+        setForce(+$('#aim-range').value + step);
+        return;
+      }
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        fire(+$('#aim-range').value);
+        return;
+      }
+      if (e.key.toLowerCase() === 'r') {
+        fire(null);
+        return;
+      }
     }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.type !== 'checkbox' && document.activeElement.type !== 'range';
     if (e.code === 'Space' && !typing) {

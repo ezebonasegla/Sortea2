@@ -7,7 +7,11 @@ Sorteador tipo pinball sobre una cancha de fútbol: las **pelotas (A)** caen reb
 Abrí `index.html` en el navegador (no requiere instalar nada ni servidor).
 
 - **La cancha ocupa toda la pantalla.** Arriba hay un marcador (pelotas, ronda, arcos) y tres botones que abren paneles: **Opciones**, **Ajustes** e **Historial**. Se cierran con la ✕, tocando afuera o con `Esc`.
-- **Patear (botón único o `Espacio`):** primero aparece en el medio de la cancha una cinta de nombres que corre, frena pasándose un poco, vuelve y elige (una pasada por cada pelota del tiro); al terminar, las elegidas se patean solas. La cinta se saltea tocándola o con `Enter`.
+- **Patear (botón único o `Espacio`):**
+  1. En el medio de la cancha corre una cinta de nombres que elige quién(es) patean (una pasada por pelota del tiro). Se saltea tocándola o con `Enter`.
+  2. Para cada pateador aparece su turno: **"Patea NOMBRE"** con la **fuerza** de 5 % a 100 % (de a 5 %, con el deslizador, `−`/`+` o las flechas) o **Aleatoria** (`R`), que hace girar el medidor y frena en un valor al azar.
+  3. **¡Disparar!** (`Espacio`): la pelota sale del **cañón de la derecha** y desde ahí es física pura.
+  En Ajustes se puede poner la fuerza en **Siempre aleatoria** para que el juego decida solo.
 - **Ejemplo 24 × 24:** viene cargado al abrir (24 nombres y 24 puestos, eliminando A y B, 4 por tiro). Se recarga desde Opciones.
 - **Agregar opciones (panel Opciones):** escribí y presioná `Enter`; si pegás una lista (líneas, comas o `;`) se agregan todas. El botón de carga masiva permite pegar listas largas o generar números con prefijo.
 - **Ajustes:**
@@ -21,7 +25,9 @@ El tablero se adapta a la forma de la pantalla para que arcos y pelotas se vean 
 
 ## Justicia del sorteo
 
-Al patear cada pelota se sortea su arco de destino de forma uniforme con `crypto.getRandomValues` entre los arcos abiertos, y la física la lleva hacia él sin un "viento" visible: sale desde una zona amplia alrededor del arco y, en cada choque con un puntito, el lado del rebote es una moneda cargada según cuánto le falta y cuántas filas quedan. El rebote en sí es físico (reflejo real), así que zigzaguea como un pinball. Cuál pelota (A) cae también se elige con `crypto`. Probado en simulación headless con distintas formas de pantalla: distribución uniforme, sin pelotas trabadas (hay un vigilante que las destraba y, como último recurso, a los 14 s la pelota va directo a su arco).
+El arco de destino de cada pelota se sortea de forma uniforme con `crypto.getRandomValues` entre los arcos abiertos. **La fuerza la elige el jugador; la puntería del cañón la decide el juego:** antes de cada disparo se simulan en secreto cientos de ángulos (con esa fuerza) hasta encontrar uno cuya trayectoria física termina en el arco sorteado. La simulación es determinista (paso fijo y azar propio de cada pelota), así que el disparo real repite exactamente esa trayectoria: no hay ninguna fuerza invisible empujando la pelota. Si hay varias pelotas en juego y los arcos se cierran, también se verifica que el cierre de un arco no altere a las demás.
+
+Así nadie puede "apuntar" con la fuerza, y la fuerza igual cambia cómo vuela la pelota. Probado en simulación headless: la pelota real cae siempre en el arco simulado y la distribución es pareja.
 
 ## Estructura
 
