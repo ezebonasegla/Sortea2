@@ -25,7 +25,7 @@ Abrí `index.html` en el navegador (no requiere instalar nada ni servidor).
 - **Historial:** copiar, exportar CSV, limpiar. Todo se guarda en `localStorage`.
 - **Reiniciar** (arriba, y en Opciones): pide un segundo clic y deja el sorteo en cero: historial vacío, todos los arcos abiertos, todas las pelotas en juego y la ronda en curso cancelada. Las listas de nombres se conservan.
 
-El tablero se adapta a la forma de la pantalla para que arcos y pelotas se vean lo más grandes posible. En el celular conviene ponerlo horizontal cuando hay muchos arcos.
+La cancha es cuadrada y tiene la misma forma en celular y en computadora (se escala al espacio disponible). Al señalar o tocar un arco aparece su escudo y nombre en grande.
 
 ## Justicia del sorteo
 

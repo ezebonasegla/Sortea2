@@ -175,10 +175,9 @@
       }
 
       const n = Math.max(slots.length, 1);
-      const aspect = clamp(this.viewAspect || 1.4, 0.55, 2.4);
-      let W = Math.max(n * SLOT_MIN_W, 600);
-      const H = Math.round(clamp(W / aspect, 820, 1200));
-      W = Math.max(W, Math.round(H * aspect));
+      // cancha cuadrada y fija: la misma forma en celular y en computadora
+      const W = Math.max(n * SLOT_MIN_W, 960);
+      const H = W;
       this.W = W;
       this.H = H;
       this.floorY = H - 8;
@@ -960,7 +959,7 @@
       this.oy = (h - this.H * this.scale) / 2;
       this._staticDirty = true;
 
-      if (fromLayout !== true) {
+      if (false) { // la forma de la cancha es fija: no se rearma al cambiar el tamaño de la ventana
         const aspect = (w - pad * 2) / (h - pad * 2);
         if (Math.abs(aspect - this.viewAspect) / this.viewAspect > 0.08) {
           clearTimeout(this._relayoutTimer);

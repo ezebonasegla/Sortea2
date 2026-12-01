@@ -655,3 +655,8 @@ input[type=range] { width: 100%; accent-color: var(--grass); height: 26px; }
   .goal-list .crest, .goal-list .crest-img { grid-column: 1; }
   .goal-list strong { font-size: 18px; }
 }
+
+/* cancha cuadrada: en el celular la caja toma la misma forma, sin espacio vacío */
+@media (max-width: 900px) {
+  .board-wrap { flex: none; height: auto; min-height: 0; aspect-ratio: 1 / 1; width: 100%; }
+}
