@@ -190,8 +190,10 @@
       this.bumperY = [this.crowdH + 70, this.crowdH + 114];
       this.sliderY = this.bumperY[1] + 24 + 40;
       this.pegTop = this.sliderY + 38;
-      this.spinnerY = this.dividerTop - 34 - 48;
-      this.pegBottom = this.spinnerY - 48 - 30;
+      // dos filas de hélices intercaladas, con bastante aire libre antes de los arcos
+      this.spinnerY = this.dividerTop - 90 - 48;      // fila de abajo
+      this.spinnerY2 = this.spinnerY - 48 * 2 - 34;    // fila de arriba
+      this.pegBottom = this.spinnerY2 - 48 - 28;
       this.cannon.x = W - 36;
       this.cannon.y = this.crowdH + 118;
 
@@ -233,10 +235,13 @@
       }
 
       // molinetes en cruz
-      const ns = Math.max(3, Math.round(W / 230));
+      const ns = Math.max(4, Math.round(W / 200));
       this.spinners = [];
       for (let i = 0; i < ns; i++) {
         this.spinners.push({ cx: (W * (i + 0.5)) / ns, cy: this.spinnerY, len: 84, angle: rand() * Math.PI, omega: 2.3, r: 6 });
+      }
+      for (let i = 0; i < ns - 1; i++) {
+        this.spinners.push({ cx: (W * (i + 1)) / ns, cy: this.spinnerY2, len: 84, angle: rand() * Math.PI, omega: 2.3, r: 6 });
       }
 
       this.basePegs = [];
@@ -331,7 +336,8 @@
       this.slider = { len, r: 9, y: this.sliderY, amp: W / 2 - len / 2 - 44, w: 0.9 + rand() * 0.8, phase: rand() * Math.PI * 2, x: W / 2, vx: 0 };
       this._updateSlider();
 
-      for (const s of this.spinners) s.omega = (rand() < 0.5 ? -1 : 1) * (1.8 + rand() * 1.8);
+      // cada hélice con su velocidad: unas tranquilas, otras a toda máquina
+      for (const s of this.spinners) s.omega = (rand() < 0.5 ? -1 : 1) * (1.0 + rand() * rand() * 6.0);
       this._staticDirty = true;
     }
 
@@ -596,7 +602,7 @@
       if (this._worker) return this._worker;
       try {
         const base = SCRIPT_SRC;
-        const url = new URL('sim-worker.js', base || global.location.href.replace(/[^/]*$/, 'js/'));
+        const url = new URL('sim-worker.js' + (base.includes('?') ? base.slice(base.indexOf('?')) : ''), base || global.location.href.replace(/[^/]*$/, 'js/'));
         const w = new global.Worker(url);
         this._jobs = this._jobs || new Map();
         w.onmessage = (e) => {

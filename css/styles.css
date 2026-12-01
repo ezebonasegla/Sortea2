@@ -660,3 +660,54 @@ input[type=range] { width: 100%; accent-color: var(--grass); height: 26px; }
 @media (max-width: 900px) {
   .board-wrap { flex: none; height: auto; min-height: 0; aspect-ratio: 1 / 1; width: 100%; }
 }
+
+/* ---------------------------------------------------------------- cancha al centro, opciones a los costados */
+.side-right { display: none; }
+@media (min-width: 1000px) and (min-aspect-ratio: 5/4) {
+  .stage {
+    display: grid; grid-template-columns: minmax(250px, 1fr) auto minmax(250px, 1fr); grid-template-rows: minmax(0, 1fr);
+    gap: 14px; padding: 10px 14px 12px; align-items: stretch;
+  }
+  .board-wrap { grid-column: 2; grid-row: 1; height: 100%; aspect-ratio: 1 / 1; max-width: 100%; flex: none; }
+  .side { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+  .side-left { grid-column: 1; grid-row: 1; justify-content: center; }
+  .side-right { grid-column: 3; grid-row: 1; display: flex; }
+
+  /* controles en columna */
+  .side-left .stage-bar { flex-direction: column; align-items: stretch; max-width: none; margin: 0; padding: 14px; gap: 12px; }
+  .side-left .stage-info { flex: none; }
+  .side-left .stage-status { white-space: normal; }
+  .side-left .btn-launch, .side-left .btn-shuffle { width: 100%; min-width: 0; }
+  .side-left .btn-launch { height: 64px; font-size: 26px; }
+  .side-left .aim { flex-direction: column; align-items: stretch; gap: 14px; }
+  .side-left .aim-who { flex-wrap: wrap; }
+  .side-left .aim-name, .side-left .aim-name.multi { max-width: 100%; }
+  .side-left .aim-force { min-width: 0; flex-wrap: wrap; }
+  .side-left .aim-force .aim-k { flex-basis: 100%; }
+  .side-left .aim-actions { flex-direction: column; }
+  .side-left .aim-actions .btn { width: 100%; }
+  .side-left .btn-fire { min-width: 0; height: 60px; }
+
+  /* goles al costado */
+  .side-right {
+    background: rgba(5, 12, 8, 0.85); border: 2px solid rgba(255,255,255,.15); border-radius: var(--radius);
+    padding: 12px; color: #fff;
+  }
+  .side-head { display: flex; align-items: baseline; justify-content: space-between; }
+  .side-head h2 { margin: 0; font-family: var(--display); font-style: italic; font-weight: 900; font-size: 26px; text-transform: uppercase; color: var(--yellow); }
+  .side-head .muted { color: #9fb3a6; font-size: 13px; }
+  .side-goals { flex: 1; min-height: 0; overflow-y: auto; }
+  .side-goals li { background: #fff; color: var(--ink); grid-template-columns: auto 1fr; }
+  .side-goals li time { display: none; }
+  .side-goals li.empty { background: transparent; color: #9fb3a6; border-color: rgba(255,255,255,.2); }
+}
+/* en pantallas angostas: primero la cancha y abajo los controles */
+.side-left { order: 2; }
+.board-wrap { order: 1; }
+@media (min-width: 1000px) and (min-aspect-ratio: 5/4) {
+  .side-goals .pair { flex-wrap: wrap; row-gap: 3px; }
+  .side-goals .pair > span:nth-child(2) { flex: 1 1 calc(100% - 22px); font-weight: 700; }
+  .side-goals .pair .arrow { display: none; }
+  .side-goals .pair .b { flex: 1 1 0; font-weight: 600; color: var(--muted); }
+  .side-goals li { padding: 8px 10px; }
+}

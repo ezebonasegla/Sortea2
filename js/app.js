@@ -944,14 +944,20 @@
   /* ------------------------------------------------------------ historial */
 
   function renderHistory(fresh = false) {
-    const ol = $('#history');
     const h = state.history;
     $('#history-count').textContent = h.length ? `${h.length} resultado${h.length === 1 ? '' : 's'}` : 'Todavía no hay resultados';
-    if (!h.length) {
-      ol.innerHTML = '<li class="empty" style="display:block">Los resultados aparecen acá</li>';
-      return;
+    $('#side-count').textContent = h.length ? `${h.length} de ${state.b.length}` : '';
+    for (const ol of [$('#history'), $('#side-history')]) {
+      if (!h.length) {
+        ol.innerHTML = '<li class="empty" style="display:block">Los goles aparecen acá</li>';
+        continue;
+      }
+      ol.innerHTML = historyHTML(h, fresh);
     }
-    ol.innerHTML = h
+  }
+
+  function historyHTML(h, fresh) {
+    return h
       .slice()
       .reverse()
       .slice(0, 300)
