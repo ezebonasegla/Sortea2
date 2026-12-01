@@ -1,6 +1,6 @@
 # Sortea2 — Sorteo futbolero
 
-Sorteador tipo pinball sobre una cancha de fútbol: las **pelotas (A)** salen de un cañón, pasan por el arquero, atraviesan la mitad de la cancha llena de puntitos, barreras, conos y monitores del VAR (que las teletransportan arriba), pasan por una fila de hélices y entran en uno de los **arcos (B)** de abajo. Cada gol abre una ventana con la combinación que salió y más datos.
+Sorteador tipo pinball sobre una cancha de fútbol: las **pelotas (A)** salen de un cañón, pasan por el arquero, atraviesan la mitad de la cancha llena de puntitos, barreras, conos y monitores del VAR (que las teletransportan arriba; cada VAR se usa una sola vez y cada pelota puede usar hasta 2), pasan por una fila de hélices y entran en uno de los **arcos (B)** de abajo. Cada gol abre una ventana con la combinación que salió y más datos.
 
 ## Uso
 

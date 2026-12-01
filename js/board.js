@@ -375,6 +375,7 @@
         stepCount: this.stepCount,
         angles: this.spinners.map((s) => s.angle),
         slots: this.slots.map((s) => [s.sealed, s.pendingSeal, s.door]),
+        portals: this.portals.map((p) => [!!p.used, !!p.pendingUse]),
       };
     }
 
@@ -383,6 +384,7 @@
       this.stepCount = w.stepCount;
       this.spinners.forEach((s, i) => { s.angle = w.angles[i]; });
       this.slots.forEach((s, i) => { [s.sealed, s.pendingSeal, s.door] = w.slots[i]; });
+      if (w.portals) this.portals.forEach((p, i) => { [p.used, p.pendingUse] = w.portals[i] || [false, false]; });
       this._updateSlider();
     }
 
@@ -396,8 +398,18 @@
           if (!this.simulating) this._staticDirty = true;
         }
       }
+      for (const p of this.portals) {
+        if (p.pendingUse) {
+          p.used = true; // un VAR se usa una sola vez
+          p.pendingUse = false;
+        }
+      }
       if (schedule) {
-        for (const e of schedule) if (e.step === this.stepCount) this.slots[e.slotIndex].sealed = true;
+        for (const e of schedule) {
+          if (e.step !== this.stepCount) continue;
+          if (e.slotIndex != null) this.slots[e.slotIndex].sealed = true;
+          if (e.portalIndex != null && this.portals[e.portalIndex]) this.portals[e.portalIndex].used = true;
+        }
       }
       this.t += dt;
       for (const s of this.spinners) s.angle += s.omega * dt;
@@ -452,12 +464,11 @@
       if (first) this.cannon.target = null;
       return new Promise((resolve) => {
         const schedule = [];
-        if (this.sealOnLand) {
-          for (const p of this.plans) if (p.ready && p.landStep) schedule.push({ step: p.landStep + 1, slotIndex: p.slotIndex });
-          for (const b of this.balls) if (!b.landed && b.plan && b.plan.landStep) schedule.push({ step: b.plan.landStep + 1, slotIndex: b.plan.slotIndex });
-        }
+        const changesOf = (pl) => this._changesOf(pl.landStep, pl.slotIndex, pl.portalUses);
+        for (const p of this.plans) if (p.ready && p.landStep) schedule.push(...changesOf(p));
+        for (const b of this.balls) if (!b.landed && b.plan && b.plan.landStep) schedule.push(...changesOf(b.plan));
         // destino sorteado de forma uniforme entre los arcos que seguirán abiertos
-        const busy = new Set(schedule.map((e) => e.slotIndex));
+        const busy = new Set(schedule.filter((e) => e.slotIndex != null).map((e) => e.slotIndex));
         if (this.exclusive) {
           for (const p of this.plans) if (p !== plan && p.ready) busy.add(p.slotIndex);
           for (const b of this.balls) if (!b.landed && b.plan) busy.add(b.plan.slotIndex);
@@ -476,11 +487,9 @@
         this.simulating = false;
 
         // las otras pelotas en juego/programadas, para verificar que este cierre no las desvíe
-        const others = this.sealOnLand
-          ? [...this.plans.filter((p) => p !== plan && p.ready && !p.guided),
-            ...this.balls.filter((b) => !b.landed && b.plan && !b.plan.guided).map((b) => b.plan)]
-            .map((o) => ({ angle: o.angle, speed: o.speed, seed: o.seed, atSpawn: o.atSpawn, schedule: o.schedule, landStep: o.landStep, slotIndex: o.slotIndex }))
-          : [];
+        const others = [...this.plans.filter((p) => p !== plan && p.ready && !p.guided),
+          ...this.balls.filter((b) => !b.landed && b.plan && !b.plan.guided).map((b) => b.plan)]
+          .map((o) => ({ angle: o.angle, speed: o.speed, seed: o.seed, atSpawn: o.atSpawn, schedule: o.schedule, landStep: o.landStep, slotIndex: o.slotIndex }));
         const job = { atSpawn, schedule, targetIndex: target.index, base: speedFor(force), others, sealOnLand: this.sealOnLand, tries: 0 };
 
         const finish = (res) => {
@@ -493,13 +502,14 @@
           plan.guided = guided;
           plan.target = target;
           plan.landStep = guided ? null : cand.landStep;
+          plan.portalUses = guided ? [] : cand.portalUses || [];
           plan.atSpawn = atSpawn;
           plan.schedule = schedule;
-          if (this.sealOnLand && !guided) {
-            // las demás ya fueron verificadas contra este cierre: lo suman a su calendario
-            const extra = { step: cand.landStep + 1, slotIndex: target.index };
-            for (const p of this.plans) if (p !== plan && p.ready && p.schedule) p.schedule.push(extra);
-            for (const b of this.balls) if (!b.landed && b.plan && b.plan.schedule) b.plan.schedule.push(extra);
+          if (!guided) {
+            // las demás ya fueron verificadas contra estos cambios (arco cerrado, VAR usados): los suman a su calendario
+            const extra = this._changesOf(cand.landStep, target.index, plan.portalUses);
+            for (const p of this.plans) if (p !== plan && p.ready && p.schedule) p.schedule.push(...extra);
+            for (const b of this.balls) if (!b.landed && b.plan && b.plan.schedule) b.plan.schedule.push(...extra);
           }
           plan.tries = res.tries;
           plan.ready = true;
@@ -543,8 +553,9 @@
           seed: (rand() * 2 ** 32) >>> 0,
         };
         const res = this._simulate(cand, job.atSpawn, job.schedule);
-        if (res && res.slotIndex === job.targetIndex && this._othersUnaffected(job, res.landStep)) {
+        if (res && res.slotIndex === job.targetIndex && this._othersUnaffected(job, res)) {
           cand.landStep = res.landStep;
+          cand.portalUses = res.portalUses;
           return { done: true, cand, tries: job.tries };
         }
       }
@@ -555,15 +566,24 @@
      * Si este disparo va a cerrar un arco, verifica que ese cierre no cambie el
      * recorrido de las pelotas que ya están en juego o programadas.
      */
-    _othersUnaffected(job, landStep) {
-      if (!job.sealOnLand) return true;
-      const extra = { step: landStep + 1, slotIndex: job.targetIndex };
+    _othersUnaffected(job, res) {
+      const extra = this._changesOf(res.landStep, job.targetIndex, res.portalUses, job.sealOnLand);
+      if (!extra.length) return true;
+      const first = Math.min(...extra.map((e) => e.step));
       for (const o of job.others) {
-        if (o.landStep <= landStep) continue; // ya habrá entrado antes del cierre
-        const res = this._simulate({ angle: o.angle, speed: o.speed, seed: o.seed }, o.atSpawn, [...o.schedule, extra]);
-        if (!res || res.slotIndex !== o.slotIndex || res.landStep !== o.landStep) return false;
+        if (o.landStep < first) continue; // ya habrá entrado antes de cualquier cambio
+        const r = this._simulate({ angle: o.angle, speed: o.speed, seed: o.seed }, o.atSpawn, [...o.schedule, ...extra]);
+        if (!r || r.slotIndex !== o.slotIndex || r.landStep !== o.landStep) return false;
       }
       return true;
+    }
+
+    /** Cambios que una pelota le hace al mundo: cerrar su arco y gastar los VAR que use. */
+    _changesOf(landStep, slotIndex, portalUses, sealOnLand = this.sealOnLand) {
+      const out = [];
+      if (sealOnLand && landStep) out.push({ step: landStep + 1, slotIndex });
+      for (const u of portalUses || []) out.push({ step: u.step + 1, portalIndex: u.index });
+      return out;
     }
 
     /** Geometría de la cancha (lo que necesita la simulación), para el Web Worker. */
@@ -634,7 +654,7 @@
         if (!ball) ball = this._makeBall({ ...cand });
         this._stepBall(ball, DT);
         if (ball.landed) {
-          res = { slotIndex: ball.slotIndex, landStep: this.stepCount };
+          res = { slotIndex: ball.slotIndex, landStep: this.stepCount, portalUses: ball.portalUses || [] };
           break;
         }
       }
@@ -905,10 +925,14 @@
       const sl = this.slider;
       this._capsule(b, sl.x - sl.len / 2, sl.y, sl.x + sl.len / 2, sl.y, sl.r, 0.6, sl);
 
-      // VAR: teletransporta la pelota arriba (máx. 3 veces)
-      if (b.teleports < 3 && b.portalCd <= 0) {
-        for (const p of this.portals) {
+      // VAR: teletransporta la pelota arriba (máx. 2 por pelota) y desaparece al usarse
+      if (b.teleports < 2 && b.portalCd <= 0) {
+        for (let pi = 0; pi < this.portals.length; pi++) {
+          const p = this.portals[pi];
+          if (p.used || p.pendingUse) continue;
           if (Math.hypot(b.x - p.x, b.y - p.y) < p.r) {
+            p.pendingUse = true;
+            (b.portalUses || (b.portalUses = [])).push({ step: this.stepCount, index: pi });
             this._burst(p.x, p.y, T.var, 14);
             b.x = clamp(p.ex + (rng() - 0.5) * 24, b.r + 2, this.W - b.r - 2);
             b.y = p.ey;
@@ -1525,6 +1549,7 @@
 
     _renderPortals(ctx) {
       for (const p of this.portals) {
+        if (p.used) continue;
         // salida (arriba)
         ctx.save();
         ctx.globalAlpha = 0.45 + 0.55 * p.exitFlash;
