@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sortea2 — Sorteo pinball</title>
+  <meta name="description" content="Sorteador tipo pinball: pelotitas (A) que caen en casillas (B)." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%237c8cff'/%3E%3Ccircle cx='12' cy='11' r='4' fill='%23fff' opacity='.7'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"></div>
+      <div>
+        <h1>Sortea2</h1>
+        <p>Sorteo pinball · las pelotitas <b class="tag tag-a">A</b> caen en las casillas <b class="tag tag-b">B</b></p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn btn-ghost" id="btn-restore-all" title="Vuelve a habilitar todas las opciones eliminadas">
+        <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/></svg>
+        Restaurar eliminados
+      </button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- ======================= Opciones ======================= -->
+    <aside class="panel panel-left">
+      <section class="card" data-list="a">
+        <div class="card-head">
+          <div>
+            <h2><span class="tag tag-a">A</span> Pelotitas</h2>
+            <p class="muted" data-count></p>
+          </div>
+          <div class="card-tools">
+            <button class="icon-btn" data-action="bulk" title="Agregar en masa"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10M18 15v6M15 18h6"/></svg></button>
+            <button class="icon-btn" data-action="clear" title="Borrar todas"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+          </div>
+        </div>
+        <form class="quick-add" autocomplete="off">
+          <input type="text" placeholder="Escribí y presioná Enter…" aria-label="Nueva pelotita" />
+          <button class="btn btn-soft" type="submit" aria-label="Agregar">+</button>
+        </form>
+        <p class="hint">Tip: pegá una lista (líneas o comas) y se agregan todas.</p>
+        <ul class="opt-list"></ul>
+      </section>
+
+      <section class="card" data-list="b">
+        <div class="card-head">
+          <div>
+            <h2><span class="tag tag-b">B</span> Casillas</h2>
+            <p class="muted" data-count></p>
+          </div>
+          <div class="card-tools">
+            <button class="icon-btn" data-action="bulk" title="Agregar en masa"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10M18 15v6M15 18h6"/></svg></button>
+            <button class="icon-btn" data-action="clear" title="Borrar todas"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+          </div>
+        </div>
+        <form class="quick-add" autocomplete="off">
+          <input type="text" placeholder="Escribí y presioná Enter…" aria-label="Nueva casilla" />
+          <button class="btn btn-soft" type="submit" aria-label="Agregar">+</button>
+        </form>
+        <ul class="opt-list"></ul>
+      </section>
+    </aside>
+
+    <!-- ======================= Tablero ======================= -->
+    <section class="stage">
+      <div class="board-wrap">
+        <canvas id="board" aria-label="Tablero de sorteo"></canvas>
+      </div>
+      <div class="stage-bar">
+        <div class="stage-status" id="status">Listo para sortear</div>
+        <button class="btn btn-primary btn-launch" id="btn-launch">
+          <svg viewBox="0 0 24 24"><path d="M12 3v14M6 11l6 6 6-6M5 21h14"/></svg>
+          <span>Lanzar</span>
+          <kbd>Espacio</kbd>
+        </button>
+      </div>
+    </section>
+
+    <!-- ======================= Config + Historial ======================= -->
+    <aside class="panel panel-right">
+      <section class="card">
+        <div class="card-head"><h2>Configuración</h2></div>
+
+        <label class="switch-row">
+          <div>
+            <strong>Eliminar pelotita sorteada</strong>
+            <span class="muted">La opción A que sale no vuelve a caer</span>
+          </div>
+          <input type="checkbox" id="cfg-remove-a" class="switch" />
+        </label>
+
+        <label class="switch-row">
+          <div>
+            <strong>Eliminar casilla ocupada</strong>
+            <span class="muted">La casilla B se cierra al recibir una pelotita</span>
+          </div>
+          <input type="checkbox" id="cfg-remove-b" class="switch" />
+        </label>
+
+        <div class="field">
+          <div class="field-head">
+            <strong>Velocidad de caída</strong>
+            <output id="cfg-speed-out">1×</output>
+          </div>
+          <input type="range" id="cfg-speed" min="0.25" max="3" step="0.25" value="1" />
+          <div class="range-scale"><span>Lenta</span><span>Normal</span><span>Rápida</span></div>
+        </div>
+
+        <div class="field">
+          <div class="field-head">
+            <strong>Pelotitas por lanzamiento</strong>
+            <span class="muted small" id="cfg-per-hint"></span>
+          </div>
+          <div class="stepper">
+            <button type="button" data-step="-1" aria-label="Menos">−</button>
+            <input type="number" id="cfg-per" min="1" max="20" value="1" />
+            <button type="button" data-step="1" aria-label="Más">+</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card card-history">
+        <div class="card-head">
+          <div>
+            <h2>Historial</h2>
+            <p class="muted" id="history-count"></p>
+          </div>
+          <div class="card-tools">
+            <button class="icon-btn" id="btn-copy-history" title="Copiar historial"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button>
+            <button class="icon-btn" id="btn-csv" title="Descargar CSV"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></button>
+            <button class="icon-btn" id="btn-clear-history" title="Limpiar historial"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+          </div>
+        </div>
+        <ol class="history" id="history"></ol>
+      </section>
+    </aside>
+  </main>
+
+  <!-- ======================= Modal resultado ======================= -->
+  <div class="modal-backdrop" id="result-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="result-title">
+      <div class="confetti" aria-hidden="true"></div>
+      <div class="modal-eyebrow" id="result-eyebrow"></div>
+      <h3 id="result-title" class="sr-only">Resultado del sorteo</h3>
+      <div class="combo">
+        <div class="combo-item">
+          <span class="combo-ball" id="result-ball"></span>
+          <span class="combo-kind">Pelotita A</span>
+          <strong id="result-a"></strong>
+        </div>
+        <div class="combo-arrow" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></svg>
+        </div>
+        <div class="combo-item">
+          <span class="combo-slot" id="result-slot-num"></span>
+          <span class="combo-kind">Casilla B</span>
+          <strong id="result-b"></strong>
+        </div>
+      </div>
+      <div class="badges" id="result-badges"></div>
+      <dl class="stats" id="result-stats"></dl>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="btn-copy-result">
+          <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+          Copiar
+        </button>
+        <button class="btn btn-primary" id="btn-continue"><span>Continuar</span><kbd>Enter</kbd></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= Modal carga masiva ======================= -->
+  <div class="modal-backdrop" id="bulk-modal" hidden>
+    <div class="modal modal-bulk" role="dialog" aria-modal="true" aria-labelledby="bulk-title">
+      <div class="modal-head">
+        <h3 id="bulk-title">Agregar en masa</h3>
+        <button class="icon-btn" data-close aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div class="segmented" id="bulk-target">
+        <button type="button" data-target="a"><span class="tag tag-a">A</span> Pelotitas</button>
+        <button type="button" data-target="b"><span class="tag tag-b">B</span> Casillas</button>
+      </div>
+      <textarea id="bulk-text" rows="9" placeholder="Una opción por línea, o separadas por coma / punto y coma&#10;&#10;Ana&#10;Bruno&#10;Carla, Diego, Elena"></textarea>
+      <div class="bulk-gen">
+        <span>Generar números del</span>
+        <input type="number" id="gen-from" value="1" />
+        <span>al</span>
+        <input type="number" id="gen-to" value="10" />
+        <input type="text" id="gen-prefix" placeholder="Prefijo (opcional)" />
+        <button class="btn btn-soft" id="btn-gen" type="button">Generar</button>
+      </div>
+      <div class="bulk-foot">
+        <label class="check"><input type="checkbox" id="bulk-dedupe" checked /> Ignorar duplicados</label>
+        <label class="check"><input type="checkbox" id="bulk-replace" /> Reemplazar la lista actual</label>
+        <span class="muted" id="bulk-preview"></span>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" data-close>Cancelar</button>
+        <button class="btn btn-primary" id="btn-bulk-add">Agregar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/board.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
