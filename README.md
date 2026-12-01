@@ -8,10 +8,11 @@ Abrí `index.html` en el navegador (no requiere instalar nada ni servidor).
 
 - **La cancha ocupa toda la pantalla.** Arriba hay un marcador (pelotas, ronda, arcos) y tres botones que abren paneles: **Opciones**, **Ajustes** e **Historial**. Se cierran con la ✕, tocando afuera o con `Esc`.
 - **Patear (botón único o `Espacio`):**
-  1. Arriba de la cancha corre una cinta de nombres que revela quién patea, **turno por turno** (se saltea tocándola o con `Enter`). Medio segundo después aparece su fuerza.
-  2. Para cada pateador aparece su turno: **"Patea NOMBRE"** con la **fuerza** de 5 % a 100 % (de a 5 %, con el deslizador, `−`/`+` o las flechas) o **Aleatoria** (`R`), que hace girar el medidor y frena en un valor al azar.
-  3. **¡Disparar!** (`Espacio`): la pelota sale del **cañón de la derecha** y desde ahí es física pura. La cinta del siguiente pateador arranca enseguida, mientras la pelota vuela.
+  1. Arriba de la cancha corre una cinta de nombres que revela quién patea. Con más de una pelota por tiro (Ajustes), elige a todos rápido, uno atrás de otro. Se saltea tocándola o con `Enter`.
+  2. Se elige la **fuerza** de 5 % a 100 % (de a 5 %, con el deslizador, `−`/`+` o las flechas) o **Aleatoria** (`R`, cada pelota con su propia fuerza al azar).
+  3. **¡Disparar!** (`Espacio`): el **cañón de la derecha** dispara las pelotas una atrás de otra y desde ahí es física pura.
   En Ajustes se puede poner la fuerza en **Siempre aleatoria** para que el juego decida solo.
+- **Goles permanentes:** cada pelota que entra queda para siempre en su arco con el nombre de quien la pateó (hasta *Reiniciar* o limpiar el historial).
 - **Mezclar arcos:** botón junto a Patear que reordena al azar los arcos de abajo (entre rondas).
 - **Lista original:** viene cargada al abrir (24 personas y 24 equipos del ascenso inglés, eliminando A y B, 1 pelota por tiro). Se recarga desde Opciones → *Lista original*.
 - **Escudos:** cada equipo muestra su escudo oficial (22 de 24; Wrexham y Lincoln usan el dibujado) (en `assets/crests/`, bajados de Wikipedia para uso privado entre amigos). Si falta alguno, se dibuja uno con los colores del club y sus siglas.
@@ -32,11 +33,16 @@ El arco de destino de cada pelota se sortea de forma uniforme con `crypto.getRan
 
 Así nadie puede "apuntar" con la fuerza, y la fuerza igual cambia cómo vuela la pelota. Probado en simulación headless: la pelota real cae siempre en el arco simulado y la distribución es pareja.
 
+## Rendimiento
+
+La búsqueda de la puntería corre en un Web Worker (`js/sim-worker.js`) para no trabar la animación; si el navegador no lo permite (por ejemplo, abriendo el archivo local), se hace en el hilo principal de a ratos cortos. Todo lo fijo (cancha, arcos, escudos, goles, puntitos, hinchada) se dibuja una sola vez en una capa aparte.
+
 ## Estructura
 
 - `index.html` — maquetado
 - `css/styles.css` — estilos (tema futbolero, responsive)
 - `js/board.js` — motor de física y dibujo de la cancha (canvas)
+- `js/sim-worker.js` — búsqueda de la puntería en segundo plano
 - `js/crests.js`, `js/crests-data.js`, `assets/crests/` — escudos de los equipos
 - `vercel.json` — configuración para publicar en Vercel (sitio estático, sin build)
 - `js/app.js` — listas, ajustes, sorteo, paneles, modales e historial

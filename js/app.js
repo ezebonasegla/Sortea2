@@ -99,6 +99,7 @@
   }
 
   const board = new window.Sortea2Board($('#board'), { onLand, onHover });
+  window.__sortea2Board = board; // para diagnóstico desde la consola
   let roundActive = false;
   let inFlight = 0;
   let boardDirty = false;
@@ -108,9 +109,19 @@
   let currentResult = null;
 
   const boardSlots = () => state.b.map((o) => ({ id: o.id, label: o.label, sealed: o.out }));
+  /** Goles permanentes: cada pelota queda en su arco con el nombre de quien la pateó. */
+  function syncGoals() {
+    const goals = new Map();
+    for (const r of state.history) {
+      if (!goals.has(r.bId)) goals.set(r.bId, []);
+      goals.get(r.bId).push({ label: r.aLabel, color: r.color });
+    }
+    board.setGoals(goals);
+  }
   function syncBoard() {
     const slots = boardSlots();
     // mismas casillas: solo abre/cierra puertas, sin rearmar (sirve en plena ronda)
+    syncGoals();
     if (board.slots.length && board.sameSlots(slots)) { board.setSlots(slots); return; }
     if (roundActive) { boardDirty = true; return; }
     boardDirty = false;
@@ -236,8 +247,8 @@
     if (drawState) drawState = null;
     $('#draw-overlay').hidden = true;
     spinning = false;
-    shotQueue = [];
     shotChain = Promise.resolve();
+    shotsLeft = 0;
     aiming = null;
     firing = false;
     $('#aim').classList.remove('busy');
@@ -378,6 +389,11 @@
       btn.disabled = true;
       return;
     }
+    if (roundActive && shotsLeft > 0 && !aiming) {
+      btn.disabled = true;
+      status.innerHTML = `Ronda <b>${roundIndex}</b> · el cañón dispara… quedan <b>${shotsLeft}</b>`;
+      return;
+    }
     if (roundActive) {
       btn.disabled = true;
       status.innerHTML = `Ronda <b>${roundIndex}</b> · en juego <b>${inFlight}</b> pelota${inFlight === 1 ? '' : 's'}…`;
@@ -451,7 +467,7 @@
   }
 
   /** Una pasada de la cinta: arranca hacia un lado, corre, se pasa y vuelve hasta el elegido. */
-  function spinRibbon(pool, winner, first, done) {
+  function spinRibbon(pool, winner, first, done, fast = false) {
     const track = $('#ribbon-track');
     const ribbon = $('#ribbon');
     const N = 46;
@@ -467,9 +483,9 @@
     const start = center(3);
     const windUp = start + pitch * 0.7;          // amague hacia el otro lado
     const over = target - pitch * (0.45 + Math.random() * 0.35); // se pasa
-    const T0 = 180;
-    const T1 = first ? 1400 : 1000;
-    const T2 = 420;
+    const T0 = fast ? 60 : 180;
+    const T1 = fast ? 420 : first ? 1400 : 1000;
+    const T2 = fast ? 170 : 420;
     let hot = -1;
     let raf = 0;
     const t0 = performance.now();
@@ -584,11 +600,17 @@
     else $('#draw-overlay').hidden = true;
   });
 
-  /* Patear: la cinta sortea quién(es) patean y después cada uno dispara con el cañón. */
-  let shotQueue = [];     // pateadores que todavía no dispararon en esta ronda
-  let aiming = null;      // { person, order }
-  let firing = false;     // el cañón está apuntando (calculando)
+  /*
+   * Patear: la cinta elige rápido a quién(es) patean (1 o una ráfaga de N),
+   * se elige la fuerza (o aleatoria) y el cañón dispara las N una atrás de otra.
+   */
+  let aiming = null;      // { picks }
+  let firing = false;     // girando la fuerza aleatoria
   let rollTimer = 0;
+  let roundPicks = [];
+  let roundToken = 0;     // invalida animaciones pendientes al reiniciar
+  let shotChain = Promise.resolve();
+  let shotsLeft = 0;      // disparos de la ráfaga que todavía no salieron
 
   function launch() {
     if (roundActive || spinning || !$('#result-modal').hidden || !$('#bulk-modal').hidden) return;
@@ -597,7 +619,7 @@
       return;
     }
     if (openDrawer) setDrawer(null);
-    startRound(pickBalls()); // quiénes patean se sortea ya (crypto); la cinta lo revela turno a turno
+    startRound(pickBalls()); // quiénes patean se sortea ya (crypto); la cinta lo revela
   }
 
   function startRound(picks) {
@@ -611,31 +633,28 @@
     board.shuffleTraps(); // trampas en lugares nuevos en cada ronda
     board.exclusive = state.config.removeB;
     board.sealOnLand = state.config.removeB;
-    shotQueue = picks.map((o, i) => ({ person: o, order: i + 1 }));
     roundPicks = picks;
     roundToken++;
     save();
-    nextShooter();
+    revealPicks(picks, () => showAim(picks));
   }
 
-  let roundPicks = [];
-  let roundToken = 0; // invalida animaciones pendientes al reiniciar
-
-  /** La cinta (arriba de la cancha) revela quién patea y enseguida aparece su fuerza. */
-  function revealShooter(turn, then) {
+  /** La cinta revela a todos los que patean, uno atrás de otro y rápido si son varios. */
+  function revealPicks(picks, then) {
     spinning = true;
     updateControls();
     const ov = $('#draw-overlay');
     const title = $('#draw-title');
-    title.classList.remove('win');
-    title.textContent = roundSize > 1 ? `¿Quién patea? · ${turn.order} de ${roundSize}` : '¿Quién patea?';
-    $('#draw-picked').innerHTML = '';
+    const picked = $('#draw-picked');
+    picked.innerHTML = '';
     ov.hidden = false;
-    const earlier = roundPicks.slice(0, turn.order - 1);
-    const pool = activeA().filter((o) => !earlier.includes(o));
+    const k = picks.length;
+    const fast = k > 1;
+    const token = roundToken;
+    let i = 0;
     let finish = null;
     let timer = 0;
-    const token = roundToken;
+    const chip = (o) => `<span class="chip"><i style="background:${o.color}"></i><span>${esc(o.label)}</span></span>`;
     const done = () => {
       clearTimeout(timer);
       if (token !== roundToken) return;
@@ -644,39 +663,51 @@
       ov.hidden = true;
       then();
     };
-    finish = spinRibbon(pool.length ? pool : [turn.person], turn.person, turn.order === 1, () => {
-      finish = null;
-      title.textContent = `¡Patea ${turn.person.label}!`;
-      title.classList.add('win');
-      ribbonBurst(turn.person.color);
-      timer = setTimeout(done, 520);
-    });
+    const next = () => {
+      if (token !== roundToken) return;
+      if (i >= k) {
+        title.textContent = k > 1 ? `¡Patean ${k}!` : `¡Patea ${picks[0].label}!`;
+        title.classList.add('win');
+        timer = setTimeout(done, k > 1 ? 450 : 350);
+        return;
+      }
+      title.classList.remove('win');
+      title.textContent = k > 1 ? `¿Quién patea? · ${i + 1} de ${k}` : '¿Quién patea?';
+      const earlier = picks.slice(0, i);
+      const pool = activeA().filter((o) => !earlier.includes(o));
+      const winner = picks[i];
+      finish = spinRibbon(pool.length ? pool : [winner], winner, i === 0, () => {
+        finish = null;
+        if (k > 1) picked.insertAdjacentHTML('beforeend', chip(winner));
+        title.textContent = `¡${winner.label}!`;
+        title.classList.add('win');
+        ribbonBurst(winner.color);
+        i++;
+        timer = setTimeout(next, fast ? 110 : 200);
+      }, fast);
+    };
     drawState = {
       skip() {
+        // saltear: completa todos los nombres al instante
         if (finish) finish();
-        else done();
+        clearTimeout(timer);
+        while (i < k) {
+          if (k > 1) picked.insertAdjacentHTML('beforeend', chip(picks[i]));
+          i++;
+        }
+        done();
       },
     };
+    next();
   }
 
-  function nextShooter() {
-    const turn = shotQueue.shift();
-    if (!turn) {
-      aiming = null;
-      board.aim.active = false;
-      updateControls();
-      endRoundIfDone();
-      return;
-    }
-    revealShooter(turn, () => showAim(turn));
-  }
-
-  function showAim(turn) {
-    aiming = turn;
-    const o = turn.person;
-    $('#aim-dot').style.background = o.color;
-    $('#aim-label').textContent = o.label;
-    $('#aim-n').textContent = roundSize > 1 ? `${turn.order} de ${roundSize}` : '';
+  function showAim(picks) {
+    aiming = { picks };
+    const k = picks.length;
+    $('#aim-dot').style.background = picks[0].color;
+    $('#aim-label').textContent = k > 1 ? picks.map((o) => o.label).join(' · ') : picks[0].label;
+    $('#aim-name').classList.toggle('multi', k > 1);
+    $('#aim-n').textContent = k > 1 ? `${k} pelotas, una atrás de otra` : '';
     const nameEl = $('#aim-name');
     nameEl.style.animation = 'none';
     void nameEl.offsetWidth;
@@ -684,7 +715,7 @@
     setForce(state.config.lastForce || 50);
     board.aim.active = true;
     updateControls();
-    if (state.config.forceMode === 'random') setTimeout(() => fire(null), 350);
+    if (state.config.forceMode === 'random') setTimeout(() => fire(null), 300);
     else setTimeout(() => $('#aim-fire').focus(), 50);
   }
 
@@ -696,48 +727,60 @@
     return f;
   }
 
-  /** Dispara al pateador actual. force null = aleatoria (la decide el juego, de a 5 %). */
-  // los disparos se encadenan: el cañón calcula uno por vez, pero la cinta del
-  // siguiente pateador arranca apenas se dispara (todo en paralelo, sin esperas)
-  let shotChain = Promise.resolve();
-
-  /** Dispara al pateador actual. force null = aleatoria (la decide el juego, de a 5 %). */
+  /**
+   * Dispara la ráfaga. force null = aleatoria: cada pelota sale con su propia
+   * fuerza al azar (de a 5 %). El cañón las tira una atrás de otra.
+   */
   function fire(force) {
     if (!aiming || firing) return;
-    const turn = aiming;
+    const { picks } = aiming;
     const random = force == null;
-    const go = (f) => {
+    const go = (forces) => {
       firing = false;
       $('#aim-out').classList.remove('rolling');
       if (!random) {
-        state.config.lastForce = f;
+        state.config.lastForce = forces[0];
         save();
       }
-      aiming = null; // turno consumido: no se puede disparar dos veces con el mismo pateador
+      aiming = null; // la ronda ya disparó: no se puede volver a disparar
       board.aim.active = false;
-      const o = turn.person;
       const token = roundToken;
-      shotChain = shotChain.then(() => {
-        if (token !== roundToken || !roundActive) return null;
-        return board.shoot({ id: o.id, label: o.label, color: o.color, meta: { order: turn.order, force: f, random } }, f);
+      shotsLeft = picks.length;
+      let prevSpawn = 0;
+      picks.forEach((o, i) => {
+        shotChain = shotChain.then(() => {
+          if (token !== roundToken || !roundActive) return null;
+          const f = forces[i];
+          return board.shoot({ id: o.id, label: o.label, color: o.color, meta: { order: i + 1, force: f, random } }, f, {
+            minSpawn: prevSpawn ? prevSpawn + window.Sortea2Board.VOLLEY_GAP : 0,
+          }).then((plan) => {
+            if (plan) prevSpawn = plan.spawnStep;
+            shotsLeft--;
+            updateControls();
+            return plan;
+          });
+        });
       });
-      nextShooter(); // la cinta del siguiente arranca ya
+      updateControls();
     };
-    if (!random) return go(setForce(force));
-    // fuerza aleatoria: el medidor gira y frena en un valor al azar
+    if (!random) {
+      const f = setForce(force);
+      return go(picks.map(() => f));
+    }
+    // fuerza aleatoria: el medidor gira y frena; cada pelota con la suya
     firing = true;
-    const final = (1 + rnd(20)) * 5;
+    const forces = picks.map(() => (1 + rnd(20)) * 5);
     const out = $('#aim-out');
     out.classList.add('rolling');
     let n = 0;
     const roll = () => {
-      if (n++ < 12) {
+      if (n++ < 10) {
         setForce((1 + rnd(20)) * 5);
-        rollTimer = setTimeout(roll, 35 + n * 10);
+        rollTimer = setTimeout(roll, 30 + n * 9);
       } else {
-        setForce(final);
+        setForce(forces[0]);
         out.classList.remove('rolling');
-        rollTimer = setTimeout(() => go(final), 300);
+        rollTimer = setTimeout(() => go(forces), 250);
       }
     };
     roll();
@@ -772,6 +815,7 @@
     if (state.config.removeA && a && !a.out) { a.out = true; res.removedA = true; }
     if (state.config.removeB && b && !b.out) { b.out = true; res.removedB = true; }
     state.history.push(res);
+    syncGoals();
     inFlight--;
     save();
     renderLists();
@@ -783,7 +827,7 @@
   }
 
   function endRoundIfDone() {
-    if (!roundActive || inFlight > 0 || currentResult || aiming || spinning || shotQueue.length) return;
+    if (!roundActive || inFlight > 0 || currentResult || aiming || spinning) return;
     roundActive = false;
     if (boardDirty) syncBoard();
     updateControls();
@@ -900,6 +944,7 @@
   $('#btn-clear-history').addEventListener('click', () => {
     if (!state.history.length || !armed('clear-history', 'Hacé clic de nuevo para limpiar el historial')) return;
     state.history = [];
+    syncGoals();
     state.round = 0;
     save();
     renderHistory();

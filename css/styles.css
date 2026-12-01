@@ -631,3 +631,7 @@ input[type=range] { width: 100%; accent-color: var(--grass); height: 26px; }
 .slot-tip strong { display: block; font-family: var(--display); font-weight: 900; font-size: 24px; line-height: 1; text-transform: uppercase; }
 .slot-tip span { display: block; font-size: 13px; color: var(--muted); margin-top: 3px; }
 .slot-tip em { color: var(--red); font-style: normal; font-weight: 700; }
+
+.aim-name.multi { max-width: 520px; font-size: 18px; padding: 6px 14px 6px 6px; }
+.aim-name.multi span { white-space: normal; line-height: 1.1; }
+@media (max-width: 900px) { .aim-name.multi { font-size: 16px; } }

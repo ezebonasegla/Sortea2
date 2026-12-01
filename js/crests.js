@@ -59,6 +59,7 @@
 
   // Escudos oficiales descargados (assets/crests/<SIGLA>.svg|png). Si falta alguno,
   // se usa el escudo dibujado con los colores del club.
+  const api = {};
   const OFFICIAL = global.SORTEA2_CRESTS || {};
   const images = {};
   function imageFor(crest) {
@@ -67,6 +68,7 @@
     if (!images[src]) {
       const img = new Image();
       img.decoding = 'async';
+      img.onload = () => { if (api.onImage) api.onImage(); };
       img.src = src;
       images[src] = img;
     }
@@ -209,5 +211,6 @@
     ctx.restore();
   }
 
-  global.Sortea2Crests = { crestFor, crestSVG, drawCrest };
+  Object.assign(api, { crestFor, crestSVG, drawCrest });
+  global.Sortea2Crests = api;
 })(typeof window !== 'undefined' ? window : globalThis);

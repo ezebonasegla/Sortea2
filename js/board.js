@@ -29,6 +29,9 @@
   const AIM_MIN = (186 * Math.PI) / 180; // puntería del cañón: de casi horizontal...
   const AIM_MAX = (262 * Math.PI) / 180; // ...a casi vertical, siempre hacia la izquierda
   const BARREL = 58;
+  const RAPID_DELAY = 110;     // margen para tiros siguientes de una ráfaga
+  const VOLLEY_GAP = 70;       // pasos entre pelotas de una ráfaga (~0,3 s de juego)
+  const SCRIPT_SRC = global.document && global.document.currentScript ? global.document.currentScript.src : '';
 
   const T = {
     ink: '#0d1f14',
@@ -120,6 +123,7 @@
       this.setSlots([]);
 
       if (this.canvas) {
+        if (global.Sortea2Crests) global.Sortea2Crests.onImage = () => { this._staticDirty = true; };
         this._resize = this._resize.bind(this);
         this._frame = this._frame.bind(this);
         if (global.ResizeObserver) new ResizeObserver(this._resize).observe(this.canvas.parentElement);
@@ -163,6 +167,7 @@
         slots.forEach((s, i) => {
           this.slots[i].label = s.label;
           this.slots[i].crest = crestOf(s.label);
+          this._staticDirty = true;
           this.slots[i].sealed = !!s.sealed;
           this.slots[i].pendingSeal = false;
         });
@@ -254,6 +259,7 @@
 
       this.shuffleTraps();
       this._resize(true);
+      this._staticDirty = true;
       return true;
     }
 
@@ -319,6 +325,7 @@
       this._updateSlider();
 
       for (const s of this.spinners) s.omega = (rand() < 0.5 ? -1 : 1) * (1.8 + rand() * 1.8);
+      this._staticDirty = true;
     }
 
     _updateSlider() {
@@ -326,6 +333,12 @@
       const a = s.w * this.t + s.phase;
       s.x = this.W / 2 + s.amp * Math.sin(a);
       s.vx = s.amp * s.w * Math.cos(a);
+    }
+
+    /** Goles permanentes: Map slotId → [{ label, color }]. */
+    setGoals(goals) {
+      this.goals = goals;
+      this._staticDirty = true;
     }
 
     clearBalls() {
@@ -371,6 +384,7 @@
         if (sl.pendingSeal) {
           sl.sealed = true;
           sl.pendingSeal = false;
+          if (!this.simulating) this._staticDirty = true;
         }
       }
       if (schedule) {
@@ -418,12 +432,15 @@
 
     /**
      * Prepara y programa un disparo. item: { id, label, color, meta }, force: 5–100.
-     * Devuelve una promesa que se resuelve cuando el disparo quedó programado.
+     * opts.minSpawn: paso mínimo de salida (para ráfagas: una pelota atrás de otra).
+     * Devuelve una promesa que se resuelve con el plan cuando quedó programado.
      */
-    shoot(item, force) {
-      const plan = { item, force, spawnStep: this.stepCount + SPAWN_DELAY, ready: false };
+    shoot(item, force, opts = {}) {
+      const first = !this.plans.length && !this.balls.some((b) => !b.landed);
+      const lead = first ? SPAWN_DELAY : RAPID_DELAY;
+      const plan = { item, force, spawnStep: Math.max(this.stepCount + lead, opts.minSpawn || 0), ready: false };
       this.plans.push(plan);
-      this.cannon.target = null;
+      if (first) this.cannon.target = null;
       return new Promise((resolve) => {
         const schedule = [];
         if (this.sealOnLand) {
@@ -449,9 +466,18 @@
         this._loadWorld(live);
         this.simulating = false;
 
-        const base = speedFor(force);
-        let tries = 0;
-        const finish = (cand, guided) => {
+        // las otras pelotas en juego/programadas, para verificar que este cierre no las desvíe
+        const others = this.sealOnLand
+          ? [...this.plans.filter((p) => p !== plan && p.ready && !p.guided),
+            ...this.balls.filter((b) => !b.landed && b.plan && !b.plan.guided).map((b) => b.plan)]
+            .map((o) => ({ angle: o.angle, speed: o.speed, seed: o.seed, atSpawn: o.atSpawn, schedule: o.schedule, landStep: o.landStep, slotIndex: o.slotIndex }))
+          : [];
+        const job = { atSpawn, schedule, targetIndex: target.index, base: speedFor(force), others, sealOnLand: this.sealOnLand, tries: 0 };
+
+        const finish = (res) => {
+          if (!this.plans.includes(plan)) return resolve(null); // cancelado (reinicio)
+          const guided = !res.cand;
+          const cand = res.cand || { angle: (AIM_MIN + AIM_MAX) / 2, speed: job.base, seed: (rand() * 2 ** 32) >>> 0 };
           plan.angle = cand.angle;
           plan.speed = cand.speed;
           plan.seed = cand.seed;
@@ -466,55 +492,125 @@
             for (const p of this.plans) if (p !== plan && p.ready && p.schedule) p.schedule.push(extra);
             for (const b of this.balls) if (!b.landed && b.plan && b.plan.schedule) b.plan.schedule.push(extra);
           }
-          plan.tries = tries;
+          plan.tries = res.tries;
           plan.ready = true;
-          this.cannon.target = cand.angle;
+          this._aimCannon();
           resolve(plan);
         };
+
+        // sin Web Worker: se busca de a ratos cortos para no trabar la animación
         const chunk = () => {
-          if (!this.plans.includes(plan)) return resolve(null); // cancelado
-          const t0 = (global.performance || Date).now();
-          while ((global.performance || Date).now() - t0 < 14) {
-            if (tries >= MAX_CANDIDATES) {
-              // muy raro: no apareció una trayectoria exacta → disparo guiado suave
-              return finish({ angle: (AIM_MIN + AIM_MAX) / 2, speed: base, seed: (rand() * 2 ** 32) >>> 0 }, true);
-            }
-            tries++;
-            const cand = {
-              angle: AIM_MIN + rand() * (AIM_MAX - AIM_MIN),
-              // si cuesta encontrarla, se permite un poco más de variación de velocidad (±12 %)
-              speed: base * (tries < 400 ? 0.97 + rand() * 0.06 : 0.88 + rand() * 0.24),
-              seed: (rand() * 2 ** 32) >>> 0,
-            };
-            const res = this._simulate(cand, atSpawn, schedule);
-            if (res && res.slotIndex === target.index && this._othersUnaffected(plan, res.landStep, target.index)) {
-              cand.landStep = res.landStep;
-              return finish(cand, false);
-            }
-          }
-          setTimeout(chunk, 0);
+          if (!this.plans.includes(plan)) return resolve(null);
+          const res = this._search(job, 6);
+          if (res.done) finish(res);
+          else setTimeout(chunk, 16);
         };
+        const worker = this._getWorker();
+        if (worker) {
+          const id = ++this._jobSeq;
+          this._jobs.set(id, { finish, runLocal: () => chunk() });
+          worker.postMessage({ type: 'plan', id, geo: this._geo(), job });
+          return;
+        }
         chunk();
       });
+    }
+
+    /**
+     * Busca una puntería cuya trayectoria física termine en el arco destino.
+     * Corre hasta encontrarla, agotar los intentos o gastar budgetMs. Mismo código
+     * en el hilo principal y en el Web Worker.
+     */
+    _search(job, budgetMs = Infinity) {
+      const now = () => (global.performance || Date).now();
+      const t0 = now();
+      while (now() - t0 < budgetMs) {
+        if (job.tries >= MAX_CANDIDATES) return { done: true, cand: null, tries: job.tries };
+        job.tries++;
+        const cand = {
+          angle: AIM_MIN + rand() * (AIM_MAX - AIM_MIN),
+          // si cuesta encontrarla, se permite un poco más de variación de velocidad (±12 %)
+          speed: job.base * (job.tries < 400 ? 0.97 + rand() * 0.06 : 0.88 + rand() * 0.24),
+          seed: (rand() * 2 ** 32) >>> 0,
+        };
+        const res = this._simulate(cand, job.atSpawn, job.schedule);
+        if (res && res.slotIndex === job.targetIndex && this._othersUnaffected(job, res.landStep)) {
+          cand.landStep = res.landStep;
+          return { done: true, cand, tries: job.tries };
+        }
+      }
+      return { done: false, tries: job.tries };
     }
 
     /**
      * Si este disparo va a cerrar un arco, verifica que ese cierre no cambie el
      * recorrido de las pelotas que ya están en juego o programadas.
      */
-    _othersUnaffected(plan, landStep, slotIndex) {
-      if (!this.sealOnLand) return true;
-      const extra = { step: landStep + 1, slotIndex };
-      const others = [
-        ...this.plans.filter((p) => p !== plan && p.ready && !p.guided),
-        ...this.balls.filter((b) => !b.landed && b.plan && !b.plan.guided).map((b) => b.plan),
-      ];
-      for (const o of others) {
+    _othersUnaffected(job, landStep) {
+      if (!job.sealOnLand) return true;
+      const extra = { step: landStep + 1, slotIndex: job.targetIndex };
+      for (const o of job.others) {
         if (o.landStep <= landStep) continue; // ya habrá entrado antes del cierre
         const res = this._simulate({ angle: o.angle, speed: o.speed, seed: o.seed }, o.atSpawn, [...o.schedule, extra]);
         if (!res || res.slotIndex !== o.slotIndex || res.landStep !== o.landStep) return false;
       }
       return true;
+    }
+
+    /** Geometría de la cancha (lo que necesita la simulación), para el Web Worker. */
+    _geo() {
+      return {
+        W: this.W, H: this.H, floorY: this.floorY, dividerTop: this.dividerTop, slotW: this.slotW,
+        crowdH: this.crowdH, pegTop: this.pegTop, pegBottom: this.pegBottom, spinnerY: this.spinnerY, sliderY: this.sliderY,
+        cannonX: this.cannon.x, cannonY: this.cannon.y,
+        segments: this.segments, dividers: this.dividers, bumpers: this.bumpers, spinners: this.spinners,
+        slider: this.slider, pegGrid: this.pegGrid, portals: this.portals, miniBumpers: this.miniBumpers,
+        deflectors: this.deflectors,
+        slots: this.slots.map((s) => ({ index: s.index, x0: s.x0, x1: s.x1, sealed: s.sealed, pendingSeal: s.pendingSeal, door: s.door })),
+      };
+    }
+
+    /** Carga una geometría recibida (lado Web Worker). */
+    _applyGeo(g) {
+      Object.assign(this, {
+        W: g.W, H: g.H, floorY: g.floorY, dividerTop: g.dividerTop, slotW: g.slotW, crowdH: g.crowdH,
+        pegTop: g.pegTop, pegBottom: g.pegBottom, spinnerY: g.spinnerY, sliderY: g.sliderY,
+        segments: g.segments, dividers: g.dividers, bumpers: g.bumpers, spinners: g.spinners, slider: g.slider,
+        pegGrid: g.pegGrid, portals: g.portals, miniBumpers: g.miniBumpers, deflectors: g.deflectors, slots: g.slots,
+      });
+      this.cannon.x = g.cannonX;
+      this.cannon.y = g.cannonY;
+    }
+
+    _getWorker() {
+      this._jobs = this._jobs || new Map();
+      this._jobSeq = this._jobSeq || 0;
+      if (this._worker === false || typeof global.Worker === 'undefined' || !global.document) return null;
+      if (this._worker) return this._worker;
+      try {
+        const base = SCRIPT_SRC;
+        const url = new URL('sim-worker.js', base || global.location.href.replace(/[^/]*$/, 'js/'));
+        const w = new global.Worker(url);
+        this._jobs = this._jobs || new Map();
+        w.onmessage = (e) => {
+          const j = this._jobs.get(e.data.id);
+          this._jobs.delete(e.data.id);
+          if (j) j.finish(e.data);
+        };
+        w.onerror = (err) => {
+          // si el worker no carga (por ej. abriendo el archivo local), se sigue en el hilo principal
+          if (err && err.preventDefault) err.preventDefault();
+          this._worker = false;
+          const pending = [...this._jobs.values()];
+          this._jobs.clear();
+          for (const j of pending) j.runLocal();
+        };
+        this._worker = w;
+        return w;
+      } catch (e) {
+        this._worker = false;
+        return null;
+      }
     }
 
     /** Simula una pelota sola desde el mundo dado. Devuelve { slotIndex, landStep } o null. */
@@ -551,6 +647,8 @@
           this.balls.push(b);
           this.cannon.recoil = 1;
           this.cannon.flash = 1;
+          this.cannon.angle = p.angle;
+          this._aimCannon();
           this._smoke(b.x, b.y, p.angle);
         }
       }
@@ -618,6 +716,12 @@
         }
         b.landed = true;
         b.slotIndex = idx;
+        if (!this.simulating && b.plan) {
+          this.stats = this.stats || { landed: 0, mismatch: 0, guided: 0 };
+          this.stats.landed++;
+          if (b.plan.guided) this.stats.guided++;
+          else if (b.plan.slotIndex !== idx) this.stats.mismatch++;
+        }
         b.slotId = slot.id;
         if (this.sealOnLand) slot.pendingSeal = true;
         if (!this.simulating) {
@@ -832,7 +936,7 @@
     _resize(fromLayout) {
       if (!this.canvas) return;
       const parent = this.canvas.parentElement;
-      const dpr = Math.min(global.devicePixelRatio || 1, 2.5);
+      const dpr = Math.min(global.devicePixelRatio || 1, 2);
       const w = parent.clientWidth;
       const h = parent.clientHeight;
       if (w < 2 || h < 2) return;
@@ -846,6 +950,7 @@
       this.scale = Math.max(0.05, s);
       this.ox = (w - this.W * this.scale) / 2;
       this.oy = (h - this.H * this.scale) / 2;
+      this._staticDirty = true;
 
       if (fromLayout !== true) {
         const aspect = (w - pad * 2) / (h - pad * 2);
@@ -899,6 +1004,12 @@
       this._decay(realDt);
       this.render();
       requestAnimationFrame(this._frame);
+    }
+
+    /** Apunta el cañón al próximo disparo listo. */
+    _aimCannon() {
+      const next = this.plans.filter((p) => p.ready).sort((a, b) => a.spawnStep - b.spawnStep)[0];
+      if (next) this.cannon.target = next.angle;
     }
 
     _animCannon(dt) {
@@ -1029,30 +1140,62 @@
       ctx.stroke();
     }
 
+    /** Marca la capa fija para redibujar (cancha, arcos, escudos, goles, puntitos, hinchada). */
+    invalidate() {
+      this._staticDirty = true;
+    }
+
+    _buildStatic() {
+      const { W, H } = this;
+      if (!this._static) this._static = global.document.createElement('canvas');
+      const c = this._static;
+      c.width = this.canvas.width;
+      c.height = this.canvas.height;
+      const ctx = c.getContext('2d');
+      const s = this.scale * this.dpr;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.setTransform(s, 0, 0, s, this.ox * this.dpr, this.oy * this.dpr);
+      ctx.save();
+      roundRect(ctx, 0, 0, W, H, 18);
+      ctx.clip();
+      this._renderPitch(ctx);
+      this._renderSlots(ctx, 'static');
+      this._renderPegs(ctx, 'static');
+      this._renderCrowd(ctx);
+      ctx.restore();
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#ffffff';
+      roundRect(ctx, 0, 0, W, H, 18);
+      ctx.stroke();
+      this._staticDirty = false;
+    }
+
     render() {
       const ctx = this.ctx;
       if (!ctx) return;
       const { W, H } = this;
+      if (this._staticDirty || !this._static || this._static.width !== this.canvas.width || this._static.height !== this.canvas.height) {
+        this._buildStatic();
+      }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      ctx.drawImage(this._static, 0, 0);
       const s = this.scale * this.dpr;
       ctx.setTransform(s, 0, 0, s, this.ox * this.dpr, this.oy * this.dpr);
 
       ctx.save();
       roundRect(ctx, 0, 0, W, H, 18);
       ctx.clip();
-
-      this._renderPitch(ctx);
-      this._renderSlots(ctx);
+      this._renderSlots(ctx, 'dynamic');
+      this._renderPegs(ctx, 'dynamic');
       this._renderPortals(ctx);
       this._renderBumpers(ctx);
       this._renderSpinners(ctx);
       this._renderSlider(ctx);
-      this._renderPegs(ctx);
       this._renderTraps(ctx);
       this._renderBalls(ctx);
       this._renderCannon(ctx);
-      this._renderCrowd(ctx);
       this._renderParticles(ctx);
       this._renderFloaters(ctx);
 
@@ -1066,11 +1209,6 @@
         ctx.fillText(this.emptyMessage || 'Agregá arcos (B) para armar la cancha', W / 2, H / 2);
       }
       ctx.restore();
-
-      ctx.lineWidth = 6;
-      ctx.strokeStyle = '#ffffff';
-      roundRect(ctx, 0, 0, W, H, 18);
-      ctx.stroke();
     }
 
     /** Césped cortado a franjas y líneas de cal. */
@@ -1129,9 +1267,64 @@
       ctx.fillRect(0, this.crowdH - 3, W, 3);
     }
 
-    _renderSlots(ctx) {
+    /** Arcos. mode 'static': red, escudo, nombres, goles y postes. 'dynamic': puertas, brillos, señalado. */
+    _renderSlots(ctx, mode) {
       const top = this.dividerTop;
       const h = this.floorY - top;
+      if (mode === 'dynamic') {
+        for (const sl of this.slots) {
+          const w = sl.x1 - sl.x0;
+        if (sl.door > 0 && !(this.goals && this.goals.has(sl.id))) {
+          ctx.fillStyle = `rgba(10,10,10,${0.38 * sl.door})`;
+          ctx.fillRect(sl.x0, top, w, h + 8);
+        }
+        if (sl.flash > 0) {
+          ctx.fillStyle = hexA(sl.flashColor, 0.55 * sl.flash);
+          ctx.fillRect(sl.x0, top, w, h + 8);
+        }
+
+        }
+      if (this.hoverSlot) {
+        const hs = this.hoverSlot;
+        ctx.save();
+        ctx.strokeStyle = T.yellow;
+        ctx.lineWidth = 4;
+        ctx.strokeRect(hs.x0 + 3, top + 3, hs.x1 - hs.x0 - 6, h - 4);
+        ctx.restore();
+      }
+
+      // puertas: tarjeta roja corrediza
+      for (const sl of this.slots) {
+        if (sl.door <= 0.01) continue;
+        const half = ((sl.x1 - sl.x0) / 2 - 2) * sl.door;
+        const y = top - 7;
+        const jolt = sl.doorFlash > 0 ? Math.sin(sl.doorFlash * 30) * 2.5 * sl.doorFlash : 0;
+        for (const x of [sl.x0 + 2, sl.x1 - 2 - half]) {
+          roundRect(ctx, x, y + jolt, Math.max(half, 1), 14, 3);
+          ctx.fillStyle = sl.doorFlash > 0.4 ? '#ffffff' : T.red;
+          ctx.fill();
+          ctx.strokeStyle = T.ink;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
+        if (sl.door > 0.9 && sl.x1 - sl.x0 >= 30) {
+          // mini tarjeta roja
+          const cx = (sl.x0 + sl.x1) / 2;
+          ctx.save();
+          const cw = clamp(sl.x1 - sl.x0 - 10, 24, sl.x1 - sl.x0 >= 90 ? 60 : 54);
+          ctx.translate(cx + cw * 0.25, top + 14 + cw * 0.75); // tarjeta roja sobre el escudo
+          ctx.rotate(0.2);
+          roundRect(ctx, -7, -10, 14, 20, 2);
+          ctx.fillStyle = T.red;
+          ctx.fill();
+          ctx.strokeStyle = '#fff';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+        return;
+      }
       for (const sl of this.slots) {
         const w = sl.x1 - sl.x0;
         // red del arco
@@ -1152,15 +1345,6 @@
           ctx.stroke();
         }
         ctx.restore();
-        if (sl.door > 0) {
-          ctx.fillStyle = `rgba(10,10,10,${0.5 * sl.door})`;
-          ctx.fillRect(sl.x0, top, w, h + 8);
-        }
-        if (sl.flash > 0) {
-          ctx.fillStyle = hexA(sl.flashColor, 0.55 * sl.flash);
-          ctx.fillRect(sl.x0, top, w, h + 8);
-        }
-
         const cx = (sl.x0 + sl.x1) / 2;
         const { name, tag } = splitLabel(sl.label);
         // escudo arriba del arco
@@ -1168,7 +1352,7 @@
         const crestY = top + 14 + cw * 0.6;
         if (sl.crest && global.Sortea2Crests) {
           ctx.save();
-          if (sl.sealed) ctx.globalAlpha = 0.45;
+          if (sl.sealed && !(this.goals && this.goals.has(sl.id))) ctx.globalAlpha = 0.45;
           global.Sortea2Crests.drawCrest(ctx, sl.crest, cx, crestY, cw);
           ctx.restore();
         }
@@ -1188,6 +1372,11 @@
           ctx.textBaseline = 'middle';
           ctx.fillText(tag, tx, top + 16.5);
           ctx.restore();
+        }
+        const goals = this.goals && this.goals.get(sl.id);
+        if (goals && goals.length) {
+          this._renderGoal(ctx, sl, goals, crestY + cw * 0.6 + 6);
+          continue;
         }
         ctx.save();
         ctx.fillStyle = sl.sealed ? 'rgba(255,255,255,0.45)' : '#ffffff';
@@ -1220,15 +1409,6 @@
         ctx.restore();
       }
 
-      if (this.hoverSlot) {
-        const hs = this.hoverSlot;
-        ctx.save();
-        ctx.strokeStyle = T.yellow;
-        ctx.lineWidth = 4;
-        ctx.strokeRect(hs.x0 + 3, top + 3, hs.x1 - hs.x0 - 6, h - 4);
-        ctx.restore();
-      }
-
       // postes
       ctx.lineCap = 'round';
       for (const d of this.dividers) {
@@ -1246,36 +1426,83 @@
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, top - 2, this.W, 3);
 
-      // puertas: tarjeta roja corrediza
-      for (const sl of this.slots) {
-        if (sl.door <= 0.01) continue;
-        const half = ((sl.x1 - sl.x0) / 2 - 2) * sl.door;
-        const y = top - 7;
-        const jolt = sl.doorFlash > 0 ? Math.sin(sl.doorFlash * 30) * 2.5 * sl.doorFlash : 0;
-        for (const x of [sl.x0 + 2, sl.x1 - 2 - half]) {
-          roundRect(ctx, x, y + jolt, Math.max(half, 1), 14, 3);
-          ctx.fillStyle = sl.doorFlash > 0.4 ? '#ffffff' : T.red;
-          ctx.fill();
-          ctx.strokeStyle = T.ink;
-          ctx.lineWidth = 2.5;
-          ctx.stroke();
-        }
-        if (sl.door > 0.9 && sl.x1 - sl.x0 >= 30) {
-          // mini tarjeta roja
-          const cx = (sl.x0 + sl.x1) / 2;
-          ctx.save();
-          const cw = clamp(sl.x1 - sl.x0 - 10, 24, sl.x1 - sl.x0 >= 90 ? 60 : 54);
-          ctx.translate(cx + cw * 0.25, top + 14 + cw * 0.75); // tarjeta roja sobre el escudo
-          ctx.rotate(0.2);
-          roundRect(ctx, -7, -10, 14, 20, 2);
-          ctx.fillStyle = T.red;
-          ctx.fill();
-          ctx.strokeStyle = '#fff';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-          ctx.restore();
-        }
+    }
+
+    /** Gol permanente: la pelota queda en el arco con el nombre de quien la pateó. */
+    _renderGoal(ctx, sl, goals, textTop) {
+      const g = goals[goals.length - 1];
+      const w = sl.x1 - sl.x0;
+      const cx = (sl.x0 + sl.x1) / 2;
+      const r = Math.min(13, w / 2 - 8);
+      const by = this.floorY - r - 6;
+      // pelota
+      ctx.fillStyle = g.color || '#fff';
+      ctx.strokeStyle = T.ink;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(cx, by, r + 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, by, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      ctx.clip();
+      ctx.fillStyle = '#16161a';
+      pentagon(ctx, cx, by, r * 0.38, 0);
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
+        pentagon(ctx, cx + Math.cos(a) * r * 0.98, by + Math.sin(a) * r * 0.98, r * 0.34, a + Math.PI);
       }
+      ctx.restore();
+      if (goals.length > 1) {
+        ctx.font = `900 13px ${T.display}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = T.ink;
+        ctx.strokeText(`×${goals.length}`, cx + r + 4, by - r - 2);
+        ctx.fillStyle = T.yellow;
+        ctx.fillText(`×${goals.length}`, cx + r + 4, by - r - 2);
+      }
+      // nombre de la persona en un cartel del color de su pelota
+      const room = by - r - 10 - textTop;
+      const name = String(g.label);
+      ctx.save();
+      let fs = w >= 90 ? 24 : clamp(Math.round(w * 0.42), 16, 24);
+      ctx.font = `900 ${fs}px ${T.display}`;
+      const limit = w >= 90 ? w - 16 : room - 12;
+      while (fs > 12 && ctx.measureText(name).width > limit) {
+        fs--;
+        ctx.font = `900 ${fs}px ${T.display}`;
+      }
+      const text = fitText(ctx, name, limit);
+      const tw = ctx.measureText(text).width;
+      const ph = fs + 8;
+      if (w >= 90) {
+        const y = (textTop + by - r - 6) / 2;
+        roundRect(ctx, cx - tw / 2 - 6, y - ph / 2, tw + 12, ph, 6);
+      } else {
+        ctx.translate(cx, by - r - 8);
+        ctx.rotate(-Math.PI / 2);
+        roundRect(ctx, 0, -ph / 2, tw + 12, ph, 6);
+      }
+      ctx.fillStyle = g.color || T.yellow;
+      ctx.fill();
+      ctx.strokeStyle = T.ink;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.fillStyle = T.ink;
+      ctx.textBaseline = 'middle';
+      if (w >= 90) {
+        ctx.textAlign = 'center';
+        ctx.fillText(text, cx, (textTop + by - r - 6) / 2 + 1);
+      } else {
+        ctx.textAlign = 'left';
+        ctx.fillText(text, 6, 1);
+      }
+      ctx.restore();
     }
 
     _renderPortals(ctx) {
@@ -1415,13 +1642,14 @@
       ctx.restore();
     }
 
-    _renderPegs(ctx) {
+    _renderPegs(ctx, mode) {
       ctx.lineWidth = 2;
       ctx.strokeStyle = T.ink;
       for (const p of this.pegs) {
-        ctx.fillStyle = p.flash > 0.2 ? T.yellow : '#ffffff';
+        if (mode === 'dynamic' && !(p.flash > 0.05)) continue;
+        ctx.fillStyle = mode === 'dynamic' ? T.pegHit || T.yellow : '#ffffff';
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r + p.flash * 1.5, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, p.r + (mode === 'dynamic' ? p.flash * 1.5 : 0), 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }
@@ -1482,6 +1710,7 @@
     /** Pelotas de fútbol con aro del color de la opción. */
     _renderBalls(ctx) {
       for (const b of this.balls) {
+        if (b.landed) continue;
         for (let i = 0; i < b.trail.length; i++) {
           const t = b.trail[i];
           const a = (i + 1) / b.trail.length;
@@ -1537,7 +1766,7 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (const b of this.balls) {
-        if (!b.label) continue;
+        if (!b.label || b.landed) continue;
         const text = fitText(ctx, b.label, 150);
         const tw = ctx.measureText(text).width + 16;
         const lx = clamp(b.x, tw / 2 + 4, this.W - tw / 2 - 4);
@@ -1633,6 +1862,7 @@
   }
 
   Board.DT = DT;
+  Board.VOLLEY_GAP = VOLLEY_GAP;
   global.Sortea2Board = Board;
   if (typeof module !== 'undefined') module.exports = Board;
 })(typeof window !== 'undefined' ? window : globalThis);
