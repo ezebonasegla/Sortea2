@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'sortea2:v4';
+  const STORAGE_KEY = 'sortea2:v5';
   // Colores de ficha que resaltan sobre la cancha cobalto (sin azules)
   // Colores de aro que resaltan sobre el césped (sin verdes)
   const PALETTE = [
@@ -15,10 +15,10 @@
   const DEFAULT_A = ['Bona', 'Nico', 'Messi', 'Joako', 'Lucho', 'Colocho', 'Lean', 'Bruno', 'Lau Bona', 'Carrega',
     'Forci', 'Nehue', 'Tomi Giacche', 'Nacho Keyn', 'Harut', 'Mathi', 'Joni', 'Elias David', 'Axel Lombardo',
     'Jaike', 'Rama Palumbo', 'Mati V.', 'Seba', 'Martin Rivas (¿?)'];
-  const DEFAULT_B = ['Wolverhampton (1)', 'West Ham (1)', 'Burnley (3)', 'Southampton (4)', 'Middlesbough (5)',
+  const DEFAULT_B = ['Wolverhampton (1)', 'West Ham (1)', 'Burnley (3)', 'Southampton (4)', 'Middlesbrough (5)',
     'Sheffield United (5)', 'Watford (5)', 'Norwich City (5)', 'Derby County (9)', 'Birmingham City (9)',
     'Stoke City (9)', 'Swansea City (9)', 'Millwall (9)', 'Wrexham (9)', 'Bristol City (15)',
-    'West Bromwich Albiol (15)', 'Queens Park Rangers (15)', 'Blackburn Rovers (18)', 'Charlton Athletic (18)',
+    'West Bromwich Albion (15)', 'Queens Park Rangers (15)', 'Blackburn Rovers (18)', 'Charlton Athletic (18)',
     'Preston North End (18)', 'Portsmouth (18)', 'Bolton Wanderers (19)', 'Cardiff City (19)', 'Lincoln City (19)'];
   const defaultLists = () => ({
     a: DEFAULT_A.map((label, i) => ({ id: uid(), label, out: false, color: PALETTE[i % PALETTE.length] })),
@@ -49,7 +49,7 @@
 
   const defaults = () => ({
     ...defaultLists(),
-    config: { removeA: true, removeB: true, speed: 1.5, perDrop: 4 },
+    config: { removeA: true, removeB: true, speed: 1.5, perDrop: 1 },
     history: [],
     round: 0,
     colorSeq: 24,
@@ -257,7 +257,7 @@
     state.colorSeq = 24;
     state.history = [];
     state.round = 0;
-    state.config = { ...state.config, removeA: true, removeB: true, perDrop: 4 };
+    state.config = { ...state.config, removeA: true, removeB: true, perDrop: 1 };
     save();
     applyConfig();
     renderLists();
