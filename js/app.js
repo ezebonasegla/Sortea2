@@ -2,12 +2,16 @@
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'sortea2:v1';
+  const STORAGE_KEY = 'sortea2:v2';
+  // Colores de ficha que resaltan sobre la cancha cobalto (sin azules)
   const PALETTE = [
-    '#22d3ee', '#a78bfa', '#f472b6', '#facc15', '#34d399', '#fb923c',
-    '#60a5fa', '#f87171', '#4ade80', '#e879f9', '#2dd4bf', '#fbbf24',
-    '#818cf8', '#fb7185', '#a3e635', '#38bdf8',
+    '#ff5a36', '#ffd23f', '#1fc8a0', '#ff8fc7', '#ff9f1c', '#b8f13a',
+    '#ffffff', '#c084fc', '#2ee6d6', '#ff3d7f', '#ffe08a', '#7cf29a',
+    '#ff8a65', '#f9f871', '#5eead4', '#f0abfc', '#fb923c', '#a3e635',
+    '#fda4af', '#facc15', '#34d399', '#e879f9', '#fdba74', '#d9f99d',
   ];
+  const EXAMPLE_A = ['Ana', 'Bruno', 'Carla', 'Diego', 'Elena', 'Facundo', 'Gabriela', 'Hernán', 'Inés', 'Joaquín', 'Karina', 'Lucas',
+    'Martina', 'Nicolás', 'Olivia', 'Pablo', 'Quimey', 'Rocío', 'Santiago', 'Tamara', 'Uriel', 'Valentina', 'Walter', 'Ximena'];
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -31,12 +35,12 @@
   /* ------------------------------------------------------------ estado */
 
   const defaults = () => ({
-    a: ['Ana', 'Bruno', 'Carla', 'Diego', 'Elena', 'Facundo'].map((label, i) => ({ id: uid(), label, out: false, color: PALETTE[i] })),
-    b: ['Equipo Rojo', 'Equipo Azul', 'Equipo Verde', 'Equipo Naranja', 'Equipo Violeta'].map((label) => ({ id: uid(), label, out: false })),
-    config: { removeA: true, removeB: false, speed: 1, perDrop: 1 },
+    a: EXAMPLE_A.map((label, i) => ({ id: uid(), label, out: false, color: PALETTE[i % PALETTE.length] })),
+    b: Array.from({ length: 24 }, (_, i) => ({ id: uid(), label: `Puesto ${i + 1}`, out: false })),
+    config: { removeA: true, removeB: true, speed: 1.5, perDrop: 4 },
     history: [],
     round: 0,
-    colorSeq: 6,
+    colorSeq: 24,
   });
 
   let state = load();
@@ -65,11 +69,15 @@
   const resultQueue = [];
   let currentResult = null;
 
+  const boardSlots = () => state.b.map((o) => ({ id: o.id, label: o.label, sealed: o.out }));
   function syncBoard() {
+    const slots = boardSlots();
+    // mismas casillas: solo abre/cierra puertas, sin rearmar (sirve en plena ronda)
+    if (board.slots.length && board.sameSlots(slots)) { board.setSlots(slots); return; }
     if (roundActive) { boardDirty = true; return; }
     boardDirty = false;
     board.clearBalls();
-    board.setSlots(activeB().map((o) => ({ id: o.id, label: o.label })));
+    board.setSlots(slots);
   }
 
   /* ------------------------------------------------------------ listas */
@@ -192,6 +200,25 @@
     toast(n ? `Se restauraron ${n} opciones` : 'No hay opciones eliminadas');
   });
 
+  $('#btn-example').addEventListener('click', () => {
+    if (roundActive) return toast('Esperá a que termine la ronda');
+    if ((state.a.length || state.b.length || state.history.length) &&
+        !armed('example', 'Hacé clic de nuevo para reemplazar todo con el ejemplo 24 × 24')) return;
+    state.a = EXAMPLE_A.map((label, i) => ({ id: uid(), label, out: false, color: PALETTE[i % PALETTE.length] }));
+    state.b = Array.from({ length: 24 }, (_, i) => ({ id: uid(), label: `Puesto ${i + 1}`, out: false }));
+    state.colorSeq = 24;
+    state.history = [];
+    state.round = 0;
+    state.config = { ...state.config, removeA: true, removeB: true, perDrop: 4 };
+    save();
+    applyConfig();
+    renderLists();
+    renderHistory();
+    syncBoard();
+    updateControls();
+    toast('Ejemplo cargado: 24 pelotitas, 24 casillas, 4 por tiro');
+  });
+
   /* ------------------------------------------------------------ config */
 
   const cfgA = $('#cfg-remove-a');
@@ -220,6 +247,7 @@
   function setPer(v) {
     state.config.perDrop = Math.max(1, Math.min(20, parseInt(v, 10) || 1));
     cfgPer.value = state.config.perDrop;
+    pending = [];
     save();
     updateControls();
   }
@@ -246,6 +274,17 @@
     hint.textContent = k < state.config.perDrop && a && b ? `se lanzarán ${k}` : '';
 
     board.emptyMessage = '';
+    const drawBtn = $('#btn-draw');
+    drawBtn.disabled = roundActive || spinning || !a || !b;
+    $('span', drawBtn).textContent = k > 1 ? `Sortear ${k} pelotitas` : 'Sortear pelotita';
+    if (!spinning) {
+      const pre = validPending().map((id) => state.a.find((o) => o.id === id));
+      renderNextUp(pre);
+    }
+    if (spinning) {
+      btn.disabled = true;
+      return;
+    }
     if (roundActive) {
       btn.disabled = true;
       status.innerHTML = `Ronda <b>${roundIndex}</b> · cayendo <b>${inFlight}</b> pelotita${inFlight === 1 ? '' : 's'}…`;
@@ -257,28 +296,84 @@
       status.textContent = 'Agregá pelotitas (A) y casillas (B) para empezar';
     } else if (!a || !b) {
       status.innerHTML = `<b>Sorteo terminado</b> · no quedan ${!a ? 'pelotitas' : 'casillas'} activas`;
-      if (state.b.length && !b) board.emptyMessage = 'Todas las casillas fueron ocupadas';
+      if (state.b.length && !b) board.emptyMessage = '¡Todas las casillas están cerradas!';
     } else {
       status.innerHTML = `<b>${a}</b> pelotita${a === 1 ? '' : 's'} · <b>${b}</b> casilla${b === 1 ? '' : 's'} disponibles`;
     }
   }
 
-  function launch() {
-    if (roundActive || !$('#result-modal').hidden || !$('#bulk-modal').hidden) return;
+  /* Pelotitas pre-sorteadas con el botón "Sortear pelotita" (ids de A) */
+  let pending = [];
+  let spinning = false;
+
+  function pickBalls() {
     const pool = activeA();
-    if (!pool.length || !activeB().length) {
+    const k = plannedCount();
+    const picks = shuffle(pool).slice(0, k);
+    while (picks.length < k) picks.push(pool[rnd(pool.length)]); // con repetición si no alcanza
+    return picks;
+  }
+
+  function validPending() {
+    const act = new Set(activeA().map((o) => o.id));
+    pending = pending.filter((id) => act.has(id)).slice(0, plannedCount());
+    return pending;
+  }
+
+  function renderNextUp(items, spin = false) {
+    const box = $('#next-up');
+    const key = (spin ? 's:' : '') + items.map((o) => o.id).join('|');
+    if (!spin && box.dataset.key === key) return; // evita re-animar lo mismo
+    box.dataset.key = key;
+    if (!items.length) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    box.innerHTML = `<span class="lead">${spin ? 'Sorteando…' : items.length > 1 ? 'Van a caer:' : 'Va a caer:'}</span>` +
+      items.map((o) => `<span class="chip${spin ? ' spin' : ''}"><i style="background:${o.color}"></i><span>${esc(o.label)}</span></span>`).join('');
+  }
+
+  /** Ruleta de nombres que se va frenando hasta elegir la(s) pelotita(s). */
+  function drawBalls() {
+    if (roundActive || spinning || !$('#result-modal').hidden || !$('#bulk-modal').hidden) return;
+    const pool = activeA();
+    if (!pool.length || !activeB().length) return toast('Faltan opciones activas');
+    const final = pickBalls();
+    const k = final.length;
+    spinning = true;
+    updateControls();
+    let delay = 45;
+    const tick = () => {
+      if (delay > 260) {
+        spinning = false;
+        pending = final.map((o) => o.id);
+        renderNextUp(final);
+        updateControls();
+        return;
+      }
+      renderNextUp(Array.from({ length: k }, () => pool[rnd(pool.length)]), true);
+      delay *= 1.13;
+      setTimeout(tick, delay);
+    };
+    tick();
+  }
+
+  function launch() {
+    if (roundActive || spinning || !$('#result-modal').hidden || !$('#bulk-modal').hidden) return;
+    if (!activeA().length || !activeB().length) {
       toast('Faltan opciones activas');
       return;
     }
-    const k = plannedCount();
-    let picks = shuffle(pool).slice(0, k);
-    while (picks.length < k) picks.push(pool[rnd(pool.length)]); // con repetición si no alcanza
+    const pre = validPending().map((id) => state.a.find((o) => o.id === id));
+    const picks = pre.length ? pre : pickBalls();
+    const k = picks.length;
+    pending = [];
+    renderNextUp([]);
 
     roundActive = true;
     roundIndex = ++state.round;
     roundSize = k;
     inFlight = k;
     board.clearLanded();
+    board.shuffleTraps(); // trampas en lugares nuevos en cada lanzamiento
     board.exclusive = state.config.removeB;
     board.drop(picks.map((o, i) => ({ id: o.id, label: o.label, color: o.color, meta: { order: i + 1 } })));
     save();
@@ -320,10 +415,7 @@
   function endRoundIfDone() {
     if (!roundActive || inFlight > 0 || currentResult) return;
     roundActive = false;
-    // Re-arma el tablero solo si cambió el set de casillas activas
-    const want = activeB().map((o) => o.id).join('|');
-    const have = board.slots.filter((s) => !s.sealed).map((s) => s.id).join('|');
-    if (boardDirty || want !== have || board.slots.some((s) => s.sealed)) syncBoard();
+    if (boardDirty) syncBoard();
     updateControls();
   }
 
@@ -352,7 +444,7 @@
     const timesPair = state.history.filter((h) => h.aId === r.aId && h.bId === r.bId).length;
     const badges = [];
     badges.push(r.removedA ? '<span class="badge red">Pelotita eliminada</span>' : '<span class="badge">Pelotita sigue en juego</span>');
-    badges.push(r.removedB ? '<span class="badge red">Casilla cerrada</span>' : '<span class="badge">Casilla sigue abierta</span>');
+    badges.push(r.removedB ? '<span class="badge red">Puerta cerrada</span>' : '<span class="badge">Casilla sigue abierta</span>');
     if (timesPair > 1) badges.push(`<span class="badge green">Combinación repetida ×${timesPair}</span>`);
     $('#result-badges').innerHTML = badges.join('');
 
@@ -377,7 +469,7 @@
   function confetti(color) {
     const box = $('.confetti', modal);
     box.innerHTML = '';
-    const colors = [color, '#7c8cff', '#f472b6', '#facc15', '#ffffff'];
+    const colors = [color, '#ff5a36', '#ffd23f', '#1fc8a0', '#ff8fc7', '#3a63ff'];
     for (let i = 0; i < 46; i++) {
       const el = document.createElement('i');
       el.style.left = `${Math.random() * 100}%`;
@@ -536,6 +628,7 @@
   /* ------------------------------------------------------------ teclado */
 
   $('#btn-launch').addEventListener('click', launch);
+  $('#btn-draw').addEventListener('click', drawBalls);
   document.addEventListener('keydown', (e) => {
     if (!modal.hidden) {
       if (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ') {
@@ -553,6 +646,10 @@
     if (e.code === 'Space' && !typing) {
       e.preventDefault();
       launch();
+    }
+    if (e.key.toLowerCase() === 's' && !typing && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      drawBalls();
     }
   });
 
