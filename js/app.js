@@ -2,13 +2,14 @@
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'sortea2:v2';
+  const STORAGE_KEY = 'sortea2:v3';
   // Colores de ficha que resaltan sobre la cancha cobalto (sin azules)
+  // Colores de aro que resaltan sobre el césped (sin verdes)
   const PALETTE = [
-    '#ff5a36', '#ffd23f', '#1fc8a0', '#ff8fc7', '#ff9f1c', '#b8f13a',
-    '#ffffff', '#c084fc', '#2ee6d6', '#ff3d7f', '#ffe08a', '#7cf29a',
-    '#ff8a65', '#f9f871', '#5eead4', '#f0abfc', '#fb923c', '#a3e635',
-    '#fda4af', '#facc15', '#34d399', '#e879f9', '#fdba74', '#d9f99d',
+    '#7cc7ff', '#ffd400', '#e63946', '#ffffff', '#ff8a00', '#c084fc',
+    '#ff5fa2', '#00d1ff', '#ffe066', '#ff6b6b', '#a0e7ff', '#f9a8d4',
+    '#fb923c', '#facc15', '#e879f9', '#60a5fa', '#fda4af', '#fdba74',
+    '#38bdf8', '#f472b6', '#fef08a', '#a78bfa', '#fca5a5', '#93c5fd',
   ];
   const EXAMPLE_A = ['Ana', 'Bruno', 'Carla', 'Diego', 'Elena', 'Facundo', 'Gabriela', 'Hernán', 'Inés', 'Joaquín', 'Karina', 'Lucas',
     'Martina', 'Nicolás', 'Olivia', 'Pablo', 'Quimey', 'Rocío', 'Santiago', 'Tamara', 'Uriel', 'Valentina', 'Walter', 'Ximena'];
@@ -119,7 +120,7 @@
         ? `${act} activa${act === 1 ? '' : 's'}${out ? ` · ${out} eliminada${out === 1 ? '' : 's'}` : ''}`
         : 'Sin opciones';
       if (!list.length) {
-        ul.innerHTML = `<li class="empty">${kind === 'a' ? 'Agregá las opciones que van a caer como pelotitas' : 'Agregá las casillas donde caen las pelotitas'}</li>`;
+        ul.innerHTML = `<li class="empty">${kind === 'a' ? 'Agregá las opciones que van a caer como pelotas' : 'Agregá los arcos donde caen las pelotas'}</li>`;
         continue;
       }
       let bi = 0;
@@ -168,7 +169,7 @@
     $('[data-action="bulk"]', card).addEventListener('click', () => openBulk(kind));
     $('[data-action="clear"]', card).addEventListener('click', () => {
       if (!state[kind].length) return;
-      if (!armed(`clear-${kind}`, `Hacé clic de nuevo para borrar todas las ${kind === 'a' ? 'pelotitas' : 'casillas'}`)) return;
+      if (!armed(`clear-${kind}`, `Hacé clic de nuevo para borrar ${kind === 'a' ? 'todas las pelotas' : 'todos los arcos'}`)) return;
       state[kind] = [];
       save();
       renderLists();
@@ -216,7 +217,7 @@
     renderHistory();
     syncBoard();
     updateControls();
-    toast('Ejemplo cargado: 24 pelotitas, 24 casillas, 4 por tiro');
+    toast('Ejemplo cargado: 24 pelotas, 24 arcos, 4 por tiro');
   });
 
   /* ------------------------------------------------------------ config */
@@ -274,9 +275,15 @@
     hint.textContent = k < state.config.perDrop && a && b ? `se lanzarán ${k}` : '';
 
     board.emptyMessage = '';
+    $('#sb-a').textContent = `${a}/${state.a.length}`;
+    $('#sb-b').textContent = `${b}/${state.b.length}`;
+    $('#sb-round').textContent = state.round;
+    const pill = $('#history-pill');
+    pill.hidden = !state.history.length;
+    pill.textContent = state.history.length;
     const drawBtn = $('#btn-draw');
     drawBtn.disabled = roundActive || spinning || !a || !b;
-    $('span', drawBtn).textContent = k > 1 ? `Sortear ${k} pelotitas` : 'Sortear pelotita';
+    $('span', drawBtn).textContent = k > 1 ? `Sortear ${k} pelotas` : 'Sortear pelota';
     if (!spinning) {
       const pre = validPending().map((id) => state.a.find((o) => o.id === id));
       renderNextUp(pre);
@@ -287,18 +294,18 @@
     }
     if (roundActive) {
       btn.disabled = true;
-      status.innerHTML = `Ronda <b>${roundIndex}</b> · cayendo <b>${inFlight}</b> pelotita${inFlight === 1 ? '' : 's'}…`;
+      status.innerHTML = `Ronda <b>${roundIndex}</b> · en juego <b>${inFlight}</b> pelota${inFlight === 1 ? '' : 's'}…`;
       return;
     }
     btn.disabled = !a || !b;
-    $('span', btn).textContent = k > 1 ? `Lanzar ${k}` : 'Lanzar';
+    $('span', btn).textContent = k > 1 ? `Patear ${k}` : 'Patear';
     if (!state.a.length || !state.b.length) {
-      status.textContent = 'Agregá pelotitas (A) y casillas (B) para empezar';
+      status.textContent = 'Abrí Opciones y agregá pelotas (A) y arcos (B)';
     } else if (!a || !b) {
-      status.innerHTML = `<b>Sorteo terminado</b> · no quedan ${!a ? 'pelotitas' : 'casillas'} activas`;
-      if (state.b.length && !b) board.emptyMessage = '¡Todas las casillas están cerradas!';
+      status.innerHTML = `<b>Sorteo terminado</b> · no quedan ${!a ? 'pelotas' : 'arcos'} disponibles`;
+      if (state.b.length && !b) board.emptyMessage = '¡Todos los arcos están cerrados!';
     } else {
-      status.innerHTML = `<b>${a}</b> pelotita${a === 1 ? '' : 's'} · <b>${b}</b> casilla${b === 1 ? '' : 's'} disponibles`;
+      status.innerHTML = `<b>${a}</b> pelota${a === 1 ? '' : 's'} · <b>${b}</b> arco${b === 1 ? '' : 's'} disponibles`;
     }
   }
 
@@ -433,7 +440,7 @@
     }
     board.paused = true;
     const r = currentResult;
-    $('#result-eyebrow').textContent = `Resultado #${r.n} · Ronda ${r.round}${r.of > 1 ? ` · Pelotita ${r.order} de ${r.of}` : ''}`;
+    $('#result-eyebrow').textContent = `Resultado #${r.n} · Ronda ${r.round}${r.of > 1 ? ` · Pelota ${r.order} de ${r.of}` : ''}`;
     $('#result-ball').style.setProperty('--ball', r.color);
     $('#result-a').textContent = r.aLabel;
     $('#result-b').textContent = r.bLabel;
@@ -443,18 +450,18 @@
     const timesB = state.history.filter((h) => h.bId === r.bId).length;
     const timesPair = state.history.filter((h) => h.aId === r.aId && h.bId === r.bId).length;
     const badges = [];
-    badges.push(r.removedA ? '<span class="badge red">Pelotita eliminada</span>' : '<span class="badge">Pelotita sigue en juego</span>');
-    badges.push(r.removedB ? '<span class="badge red">Puerta cerrada</span>' : '<span class="badge">Casilla sigue abierta</span>');
+    badges.push(r.removedA ? '<span class="badge red">Pelota eliminada</span>' : '<span class="badge">Pelota sigue en juego</span>');
+    badges.push(r.removedB ? '<span class="badge red">Arco cerrado · tarjeta roja</span>' : '<span class="badge">Arco sigue abierto</span>');
     if (timesPair > 1) badges.push(`<span class="badge green">Combinación repetida ×${timesPair}</span>`);
     $('#result-badges').innerHTML = badges.join('');
 
     const stats = [
       ['Hora', fmtTime(r.time)],
-      ['Casilla', `${r.slotNum} de ${r.slotCount}`],
+      ['Arco', `${r.slotNum} de ${r.slotCount}`],
       ['Veces que salió esta A', timesA],
-      ['Pelotitas en esta B', timesB],
-      ['Pelotitas A activas', `${activeA().length} / ${state.a.length}`],
-      ['Casillas B activas', `${activeB().length} / ${state.b.length}`],
+      ['Goles en este arco', timesB],
+      ['Pelotas A en juego', `${activeA().length}/${state.a.length}`],
+      ['Arcos B abiertos', `${activeB().length}/${state.b.length}`],
     ];
     $('#result-stats').innerHTML = stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
 
@@ -469,7 +476,7 @@
   function confetti(color) {
     const box = $('.confetti', modal);
     box.innerHTML = '';
-    const colors = [color, '#ff5a36', '#ffd23f', '#1fc8a0', '#ff8fc7', '#3a63ff'];
+    const colors = [color, '#ffd400', '#2f9e4f', '#ffffff', '#e63946', '#7cc7ff'];
     for (let i = 0; i < 46; i++) {
       const el = document.createElement('i');
       el.style.left = `${Math.random() * 100}%`;
@@ -517,7 +524,7 @@
   $('#btn-csv').addEventListener('click', () => {
     if (!state.history.length) return toast('El historial está vacío');
     const q = (s) => `"${String(s).replace(/"/g, '""')}"`;
-    const rows = [['#', 'Ronda', 'Pelotita (A)', 'Casilla (B)', 'Fecha y hora'].map(q).join(',')];
+    const rows = [['#', 'Ronda', 'Pelota (A)', 'Arco (B)', 'Fecha y hora'].map(q).join(',')];
     for (const r of state.history) rows.push([r.n, r.round, r.aLabel, r.bLabel, new Date(r.time).toLocaleString('es')].map(q).join(','));
     const blob = new Blob(['﻿' + rows.join('\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
@@ -582,7 +589,7 @@
     if (roundActive && bulkTarget === 'b' && $('#bulk-replace').checked) return toast('Esperá a que termine la ronda');
     const n = addOptions(bulkTarget, items, { dedupe: $('#bulk-dedupe').checked, replace: $('#bulk-replace').checked });
     closeBulk();
-    toast(`Se agregaron ${n} ${bulkTarget === 'a' ? 'pelotitas' : 'casillas'}`);
+    toast(`Se agregaron ${n} ${bulkTarget === 'a' ? 'pelotas' : 'arcos'}`);
   });
 
   /* ------------------------------------------------------------ utilidades */
@@ -627,6 +634,20 @@
 
   /* ------------------------------------------------------------ teclado */
 
+  /* ------------------------------------------------------------ paneles */
+
+  let openDrawer = null;
+  function setDrawer(name) {
+    if (openDrawer === name) name = null;
+    $$('.drawer').forEach((d) => { d.hidden = d.id !== `drawer-${name}`; });
+    $$('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.drawer === name));
+    $('#scrim').hidden = !name;
+    openDrawer = name;
+  }
+  $$('.tab-btn').forEach((b) => b.addEventListener('click', () => setDrawer(b.dataset.drawer)));
+  $$('[data-close-drawer]').forEach((b) => b.addEventListener('click', () => setDrawer(null)));
+  $('#scrim').addEventListener('click', () => setDrawer(null));
+
   $('#btn-launch').addEventListener('click', launch);
   $('#btn-draw').addEventListener('click', drawBalls);
   document.addEventListener('keydown', (e) => {
@@ -640,6 +661,10 @@
     if (!bulk.hidden) {
       if (e.key === 'Escape') closeBulk();
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('#btn-bulk-add').click();
+      return;
+    }
+    if (e.key === 'Escape' && openDrawer) {
+      setDrawer(null);
       return;
     }
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.type !== 'checkbox' && document.activeElement.type !== 'range';

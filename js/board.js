@@ -1,7 +1,8 @@
 /*
- * Sortea2 — Motor del tablero tipo pinball de feria.
- * Física propia (sin dependencias): gravedad, pegs, bumpers, molinetes en cruz,
- * barra móvil, deflectores, portales y casillas con puertas que se cierran.
+ * Sortea2 — Motor del tablero: un pinball sobre una cancha de fútbol.
+ * Física propia (sin dependencias): gravedad, pegs, jugadores (bumpers),
+ * molinetes, arquero móvil, conos, barreras, portales VAR y arcos con puerta.
+ * El tablero se adapta a la forma de la pantalla para aprovecharla entera.
  */
 (function (global) {
   'use strict';
@@ -9,36 +10,30 @@
   const DT = 1 / 240;          // paso fijo de simulación
   const GRAVITY = 1500;        // px/s² en coordenadas lógicas
   const MAX_SPEED = 1300;
-  const BOARD_H = 1100;
   const SLOT_H = 120;
-  const BALL_R = 11;
-  const SPINNER_Y = 395;
-  const SLIDER_Y = 492;
-  const PEG_TOP = 562;
-  const DECOY_CHANCE = 0.4;    // prob. de que una pelotita "intente" una puerta cerrada
+  const SLOT_MIN_W = 48;
+  const BALL_R = 14;
+  const DECOY_CHANCE = 0.4;    // prob. de que una pelota "intente" un arco cerrado
 
-  // Paleta de feria: cancha cobalto, toldo de rayas, piezas pintadas con contorno negro
   const T = {
-    ink: '#1b1b2f',
-    fieldTop: '#3a63ff',
-    fieldBottom: '#2140d0',
-    dots: 'rgba(255,255,255,0.09)',
-    awningA: '#ff5a36',
-    awningB: '#fff7e0',
-    peg: '#ffffff',
-    pegHit: '#ffd23f',
-    bumper: '#ff5a36',
-    bumperRing: '#ffd23f',
-    spinner: '#ffd23f',
-    slider: '#1fc8a0',
-    mini: '#ff8fc7',
-    deflector: '#ffffff',
-    portal: '#8b5cf6',
-    slotA: '#ffd23f',
-    slotB: '#fff3b8',
-    door: '#ff5a36',
-    font: 'Rubik, "Trebuchet MS", ui-sans-serif, system-ui, sans-serif',
-    display: 'Fredoka, Rubik, "Trebuchet MS", ui-sans-serif, system-ui, sans-serif',
+    ink: '#0d1f14',
+    grassA: '#2f9e4f',
+    grassB: '#38ad59',
+    chalk: 'rgba(255,255,255,0.75)',
+    crowdBg: '#0f1b2d',
+    net: '#163522',
+    post: '#ffffff',
+    teamA: '#7cc7ff',
+    teamA2: '#ffffff',
+    teamB: '#e63946',
+    teamB2: '#ffffff',
+    cone: '#ff7a1a',
+    keeper: '#d7ff3a',
+    var: '#ffd400',
+    red: '#e63946',
+    yellow: '#ffd400',
+    font: '"Barlow", "Arial Narrow", ui-sans-serif, system-ui, sans-serif',
+    display: '"Barlow Condensed", "Arial Narrow", Impact, ui-sans-serif, sans-serif',
   };
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -63,12 +58,18 @@
       this.balls = [];
       this.spawnQueue = [];
       this.particles = [];
+      this.floaters = [];
       this.slots = [];
       this.t = 0;
       this.acc = 0;
       this.last = 0;
       this.ballSeq = 0;
       this.emptyMessage = '';
+      this.viewAspect = 1.4;
+      if (this.canvas) {
+        const p = this.canvas.parentElement;
+        if (p.clientWidth && p.clientHeight) this.viewAspect = (p.clientWidth - 28) / (p.clientHeight - 28);
+      }
       this.setSlots([]);
 
       if (this.canvas) {
@@ -83,14 +84,13 @@
 
     /* ---------------------------------------------------------------- layout */
 
-    /** ¿Las casillas tienen los mismos ids en el mismo orden? (no hace falta rearmar) */
     sameSlots(slots) {
       return slots.length === this.slots.length && slots.every((s, i) => s.id === this.slots[i].id);
     }
 
     /** slots: [{ id, label, sealed }]. Devuelve true si rearmó el tablero. */
-    setSlots(slots) {
-      if (this.slots.length && this.sameSlots(slots)) {
+    setSlots(slots, force = false) {
+      if (!force && this.slots.length && this.sameSlots(slots)) {
         slots.forEach((s, i) => {
           this.slots[i].label = s.label;
           this._setSealed(this.slots[i], !!s.sealed);
@@ -99,15 +99,20 @@
       }
 
       const n = Math.max(slots.length, 1);
-      const W = Math.max(600, n * 40);
-      const H = BOARD_H;
+      const aspect = clamp(this.viewAspect || 1.4, 0.55, 2.4);
+      let W = Math.max(n * SLOT_MIN_W, 600);
+      const H = Math.round(clamp(W / aspect, 820, 1200));
+      W = Math.max(W, Math.round(H * aspect));
       this.W = W;
       this.H = H;
       this.floorY = H - 8;
       this.dividerTop = this.floorY - SLOT_H;
       this.slotW = W / n;
-      this.pegTop = PEG_TOP;
-      this.pegBottom = this.dividerTop - 85; // zona de aproximación libre
+      this.crowdH = 46;
+      this.pegTop = Math.round(H * 0.51);
+      this.pegBottom = this.dividerTop - 105; // zona de aproximación libre
+      this.spinnerY = Math.round(H * 0.355);
+      this.sliderY = Math.round(H * 0.445);
 
       this.slots = slots.map((s, i) => ({
         id: s.id,
@@ -121,6 +126,8 @@
         flash: 0,
         flashColor: '#fff',
       }));
+      this.balls = [];
+      this.spawnQueue = [];
 
       const segs = [];
       segs.push({ ax: 0, ay: -600, bx: 0, by: H, r: 0, e: 0.5 });
@@ -135,16 +142,18 @@
       }
       this.segments = segs;
 
+      // jugadores (bumpers)
       const nb = Math.max(3, Math.round(W / 190));
       this.bumpers = [];
       for (let i = 0; i < nb; i++) {
-        this.bumpers.push({ x: (W * (i + 1)) / (nb + 1), y: i % 2 ? 300 : 235, r: 24, flash: 0 });
+        this.bumpers.push({ x: (W * (i + 1)) / (nb + 1), y: Math.round(H * (i % 2 ? 0.262 : 0.2)), r: 24, flash: 0, team: i % 2, num: 2 + ((i * 7) % 21) });
       }
 
+      // molinetes en cruz
       const ns = Math.max(2, Math.round(W / 300));
       this.spinners = [];
       for (let i = 0; i < ns; i++) {
-        this.spinners.push({ cx: (W * (i + 0.5)) / ns, cy: SPINNER_Y, len: 92, angle: rand() * Math.PI, omega: 2.3, r: 6 });
+        this.spinners.push({ cx: (W * (i + 0.5)) / ns, cy: this.spinnerY, len: 92, angle: rand() * Math.PI, omega: 2.3, r: 6 });
       }
 
       this.basePegs = [];
@@ -154,17 +163,26 @@
       for (let y = this.pegTop; y <= this.pegBottom; y += rowGap, row++) {
         const off = row % 2 ? colGap / 2 : 0;
         for (let x = off + colGap / 2; x < W - 8; x += colGap) {
-          if (x < 34 || x > W - 34) continue; // sin huecos trampa contra la pared
+          if (x < 36 || x > W - 36) continue; // sin huecos trampa contra la pared
           this.basePegs.push({ x, y, r: 5 });
         }
       }
 
+      // hinchada (decorativa)
+      this.crowd = [];
+      const cols = ['#7cc7ff', '#ffffff', '#e63946', '#ffd400', '#2b6cff', '#ff9ecb', '#9be15d'];
+      for (let y = 9; y < this.crowdH - 6; y += 9) {
+        for (let x = 6 + (y % 18 ? 4 : 0); x < W; x += 9) {
+          this.crowd.push({ x, y, c: cols[Math.floor(rand() * cols.length)], ph: rand() * 6 });
+        }
+      }
+
       this.shuffleTraps();
-      this._resize();
+      this._resize(true);
       return true;
     }
 
-    /** Reubica trampas al azar: portales, mini-bumpers, deflectores, barra móvil y giros. */
+    /** Reubica trampas al azar: VAR, conos, barreras, arquero y giros de molinetes. */
     shuffleTraps() {
       const W = this.W;
       const top = this.pegTop;
@@ -172,9 +190,9 @@
       const placed = [];
       const place = (rad) => {
         for (let k = 0; k < 80; k++) {
-          const x = 64 + rand() * (W - 128);
-          const y = top + 16 + rand() * Math.max(1, bottom - top - 32);
-          if (placed.every((p) => Math.hypot(p.x - x, p.y - y) > p.r + rad + 40)) {
+          const x = 66 + rand() * (W - 132);
+          const y = top + 16 + rand() * Math.max(1, (bottom - top) * 0.72 - 16); // trampas lejos de los arcos
+          if (placed.every((p) => Math.hypot(p.x - x, p.y - y) > p.r + rad + 42)) {
             const p = { x, y, r: rad };
             placed.push(p);
             return p;
@@ -186,8 +204,8 @@
       this.portals = [];
       const np = W > 800 ? 2 : 1;
       for (let i = 0; i < np; i++) {
-        const p = place(18);
-        if (p) this.portals.push({ x: p.x, y: p.y, r: 16, ex: 70 + rand() * (W - 140), ey: 150, flash: 0, exitFlash: 0 });
+        const p = place(20);
+        if (p) this.portals.push({ x: p.x, y: p.y, r: 17, ex: 70 + rand() * (W - 140), ey: Math.round(this.H * 0.14), flash: 0, exitFlash: 0 });
       }
 
       this.miniBumpers = [];
@@ -207,17 +225,17 @@
         this.deflectors.push({
           ax: p.x - Math.cos(a) * h, ay: p.y - Math.sin(a) * h,
           bx: p.x + Math.cos(a) * h, by: p.y + Math.sin(a) * h,
-          r: 5, flash: 0,
+          r: 6, flash: 0, team: rand() < 0.5 ? 0 : 1,
         });
       }
 
-      // pegs, sin los que quedan pegados a una trampa (evita huecos donde trabarse)
+      // pegs, sin los pegados a una trampa (evita huecos donde trabarse)
       this.pegs = this.basePegs
-        .filter((pg) => placed.every((t) => Math.hypot(pg.x - t.x, pg.y - t.y) > t.r + 34))
+        .filter((pg) => placed.every((t) => Math.hypot(pg.x - t.x, pg.y - t.y) > t.r + 36))
         .map((pg) => ({ ...pg, flash: 0 }));
 
-      const len = Math.min(170, W * 0.2);
-      this.slider = { len, r: 7, y: SLIDER_Y, amp: W / 2 - len / 2 - 40, w: 0.9 + rand() * 0.8, phase: rand() * Math.PI * 2, x: W / 2, vx: 0 };
+      const len = Math.min(150, W * 0.16);
+      this.slider = { len, r: 9, y: this.sliderY, amp: W / 2 - len / 2 - 44, w: 0.9 + rand() * 0.8, phase: rand() * Math.PI * 2, x: W / 2, vx: 0 };
       this._updateSlider();
 
       for (const s of this.spinners) s.omega = (rand() < 0.5 ? -1 : 1) * (1.8 + rand() * 1.8);
@@ -261,7 +279,11 @@
 
     _spawn(it) {
       const r = BALL_R;
-      const closed = this.slots.filter((s) => s.sealed);
+      const target = this._pickTarget();
+      const tx = target ? (target.x0 + target.x1) / 2 : this.W / 2;
+      const reach = Math.min(this.W * 0.3, 380); // la pelota sale de una zona amplia alrededor de su arco
+      const near = (s) => Math.abs((s.x0 + s.x1) / 2 - tx) < reach;
+      const closed = this.slots.filter((s) => s.sealed && near(s));
       this.balls.push({
         uid: ++this.ballSeq,
         id: it.id,
@@ -269,10 +291,12 @@
         color: it.color,
         meta: it.meta,
         r,
-        x: r + 2 + rand() * (this.W - 2 * r - 4),
+        x: clamp(tx + (rand() * 2 - 1) * reach, r + 2, this.W - r - 2),
         y: -r - 10,
         vx: (rand() - 0.5) * 260,
         vy: 40 + rand() * 80,
+        rot: rand() * 6,
+        ghost: false, // tras mucho tiempo en juego atraviesa obstáculos hasta su arco
         still: 0,
         age: 0,
         teleports: 0,
@@ -282,8 +306,7 @@
         noProg: 0,
         landed: false,
         trail: [],
-        target: this._pickTarget(),
-        // a veces la pelotita "intenta" una casilla cerrada y la puerta la rebota
+        target,
         decoy: closed.length && rand() < DECOY_CHANCE ? closed[Math.floor(rand() * closed.length)] : null,
       });
     }
@@ -323,13 +346,14 @@
         if (b.free > 0) b.free -= dt;
         b.vy += GRAVITY * dt;
         const aim = b.decoy || b.target;
-        if (!b.landed && aim && b.y > 140 && (b.free <= 0 || b.y > this.dividerTop - 95)) {
+        if (!b.landed && aim && b.y > 140 && (b.free <= 0 || b.y > this.pegBottom - 40)) {
           // guía hacia la casilla sorteada: se percibe como rebotes naturales
           const dx = (aim.x0 + aim.x1) / 2 - b.x;
           const prog = clamp((b.y - 140) / (this.dividerTop - 140), 0, 1);
-          const near = b.y > this.dividerTop - 95;
-          const desired = clamp(dx * (near ? 9 : 1.5 + 3 * prog), -560, 560);
-          const gain = near ? 40 : 0.8 + 14 * prog * prog;
+          const near = b.y > this.dividerTop - 115;
+          const cap = clamp(this.W * 0.7, 560, 1100); // canchas anchas necesitan cruzar más rápido
+          const desired = clamp(dx * (near ? 10 : 2.2 + 4 * prog), -cap, cap);
+          const gain = near ? 40 : 1.2 + 16 * prog * prog;
           b.vx += (desired - b.vx) * Math.min(1, gain * dt);
         }
         const sp = Math.hypot(b.vx, b.vy);
@@ -339,6 +363,7 @@
         }
         b.x += b.vx * dt;
         b.y += b.vy * dt;
+        b.rot += (b.vx / b.r) * dt;
       }
 
       for (let iter = 0; iter < 2; iter++) {
@@ -354,36 +379,23 @@
         }
         if (b.landed) continue;
 
-        // anti-atascos
+        // anti-atascos: quieta medio segundo → empujón
         const sp = Math.hypot(b.vx, b.vy);
-        if (sp < 30) b.still += dt;
-        else b.still = Math.max(0, b.still - dt);
-        if (b.still > 1.1) {
-          b.vx = (rand() < 0.5 ? -1 : 1) * (180 + rand() * 120);
-          b.vy = -220;
-          b.still = 0;
-        }
-        if (b.decoy && b.age > 12) b.decoy = null;
-        // si no baja en un rato, se suelta la guía y se le da un empujón
-        if (b.y > b.bestY + 20) {
-          b.bestY = b.y;
-          b.noProg = 0;
-        } else if ((b.noProg += dt) > 2.2) {
-          b.noProg = 0;
-          b.free = 0.9;
-          b.vx = (rand() < 0.5 ? -1 : 1) * (200 + rand() * 150);
-          b.vy = Math.min(b.vy, -150);
-        }
+        if (sp < 40) b.still += dt;
+        else b.still = Math.max(0, b.still - dt * 0.5);
 
-        if (b.y > this.floorY - SLOT_H * 0.55 && this.slots.length) {
+        const inSlotZone = b.y > this.dividerTop + b.r + 2;
+        const onPile = b.y > this.dividerTop - b.r * 3 && b.still > 0.35; // sobre otras pelotas ya caídas
+        if ((inSlotZone || onPile) && this.slots.length) {
           const idx = clamp(Math.floor(b.x / this.slotW), 0, this.slots.length - 1);
           const slot = this.slots[idx];
           if (slot.sealed) {
-            // se coló en una casilla cerrada: la escupe hacia arriba
-            b.y = this.dividerTop - b.r - 8;
+            // se coló en un arco cerrado: la escupe hacia arriba
+            b.y = this.dividerTop - b.r - 10;
             b.vy = -900;
             b.vx = (rand() - 0.5) * 400;
             b.decoy = null;
+            b.still = 0;
             slot.doorFlash = 1;
             continue;
           }
@@ -392,8 +404,34 @@
           slot.flash = 1;
           slot.flashColor = b.color;
           this._burst(b.x, b.y, b.color);
+          this.floaters.push({ x: (slot.x0 + slot.x1) / 2, y: this.dividerTop - 18, life: 1.3, text: '¡GOL!' });
           this.onLand(b, slot);
           if (this.paused) return;
+          continue;
+        }
+
+        if (b.still > 0.5) {
+          b.vx = (rand() < 0.5 ? -1 : 1) * (200 + rand() * 140);
+          b.vy = -260;
+          b.still = 0;
+          b.free = 0.4;
+        }
+        if (b.decoy && b.age > 10) b.decoy = null;
+        // si no baja en un rato, se suelta la guía y se le da un empujón
+        if (b.y > b.bestY + 20) {
+          b.bestY = b.y;
+          b.noProg = 0;
+        } else if ((b.noProg += dt) > 1.4) {
+          b.noProg = 0;
+          b.free = 0.9;
+          b.vx = (rand() < 0.5 ? -1 : 1) * (220 + rand() * 160);
+          b.vy = Math.min(b.vy, -180);
+        }
+        // último recurso: demasiado tiempo en juego → cae directo a su arco
+        if (b.age > 14 && b.target && !b.ghost) {
+          b.ghost = true;
+          b.free = 0;
+          b.decoy = null;
         }
       }
     }
@@ -453,8 +491,9 @@
 
     _collideStatics(b) {
       for (const s of this.segments) this._capsule(b, s.ax, s.ay, s.bx, s.by, s.r, s.e);
+      if (b.ghost && !b.landed) return;
 
-      // puertas de casillas cerradas: solo desde arriba, y rebotan hacia arriba
+      // puertas de arcos cerrados: solo desde arriba, y rebotan hacia arriba
       if (!b.landed && b.y < this.dividerTop + 4) {
         const y = this.dividerTop;
         for (const sl of this.slots) {
@@ -467,7 +506,7 @@
             b.vx += (rand() - 0.5) * 360;
             sl.doorFlash = 1;
             if (b.decoy === sl) b.decoy = null;
-            this._burst(b.x, y - 4, T.door, 12);
+            this._burst(b.x, y - 4, T.red, 12);
           }
         }
       }
@@ -514,11 +553,17 @@
       const sl = this.slider;
       this._capsule(b, sl.x - sl.len / 2, sl.y, sl.x + sl.len / 2, sl.y, sl.r, 0.6, sl);
 
-      // portales: teletransportan la pelotita arriba (máx. 2 veces por pelotita)
+      // portales VAR: teletransportan la pelota arriba (máx. 2 veces)
       if (!b.landed && b.teleports < 2 && b.portalCd <= 0) {
         for (const p of this.portals) {
+          const tc = b.target ? (b.target.x0 + b.target.x1) / 2 : p.ex;
+          if (Math.abs(p.ex - tc) > Math.min(this.W * 0.3, 380)) {
+            // el VAR "revisa y sigue": rebota como un bumper
+            if (this._circle(b, p.x, p.y, p.r - 2, 0.6, null, 150)) p.flash = 1;
+            continue;
+          }
           if (Math.hypot(b.x - p.x, b.y - p.y) < p.r) {
-            this._burst(p.x, p.y, T.portal, 14);
+            this._burst(p.x, p.y, T.var, 14);
             b.x = clamp(p.ex + (rand() - 0.5) * 24, b.r + 2, this.W - b.r - 2);
             b.y = p.ey;
             b.vx = (rand() - 0.5) * 520;
@@ -530,7 +575,7 @@
             b.portalCd = 0.6;
             p.flash = 1;
             p.exitFlash = 1;
-            this._burst(b.x, b.y, T.portal, 14);
+            this._burst(b.x, b.y, T.var, 14);
             break;
           }
         }
@@ -570,7 +615,7 @@
 
     _burst(x, y, color, count = 26) {
       if (!this.ctx) return;
-      const cols = [color, '#ffd23f', '#ffffff'];
+      const cols = [color, T.yellow, '#ffffff'];
       for (let i = 0; i < count; i++) {
         const a = rand() * Math.PI * 2;
         const s = 120 + rand() * 320;
@@ -580,12 +625,13 @@
 
     /* -------------------------------------------------------------- render */
 
-    _resize() {
+    _resize(fromLayout) {
       if (!this.canvas) return;
       const parent = this.canvas.parentElement;
       const dpr = Math.min(global.devicePixelRatio || 1, 2.5);
       const w = parent.clientWidth;
       const h = parent.clientHeight;
+      if (w < 2 || h < 2) return;
       this.canvas.width = Math.max(1, Math.round(w * dpr));
       this.canvas.height = Math.max(1, Math.round(h * dpr));
       this.canvas.style.width = w + 'px';
@@ -596,6 +642,24 @@
       this.scale = Math.max(0.05, s);
       this.ox = (w - this.W * this.scale) / 2;
       this.oy = (h - this.H * this.scale) / 2;
+
+      // si la forma de la pantalla cambió bastante, rearmar para aprovecharla
+      if (fromLayout !== true) {
+        const aspect = (w - pad * 2) / (h - pad * 2);
+        if (Math.abs(aspect - this.viewAspect) / this.viewAspect > 0.08) {
+          clearTimeout(this._relayoutTimer);
+          this._relayoutTimer = setTimeout(() => this._relayout(aspect), 180);
+        }
+      }
+    }
+
+    _relayout(aspect) {
+      if (this.inFlight > 0) {
+        this._relayoutTimer = setTimeout(() => this._relayout(aspect), 600);
+        return;
+      }
+      this.viewAspect = aspect;
+      this.setSlots(this.slots.map((s) => ({ id: s.id, label: s.label, sealed: s.sealed })), true);
     }
 
     _frame(t) {
@@ -651,6 +715,12 @@
         p.y += p.vy * dt;
         p.rot += dt * 8;
       }
+      for (let i = this.floaters.length - 1; i >= 0; i--) {
+        const f = this.floaters[i];
+        f.life -= dt;
+        f.y -= dt * 40;
+        if (f.life <= 0) this.floaters.splice(i, 1);
+      }
     }
 
     render() {
@@ -662,30 +732,11 @@
       const s = this.scale * this.dpr;
       ctx.setTransform(s, 0, 0, s, this.ox * this.dpr, this.oy * this.dpr);
 
-      // sombra dura del gabinete
-      ctx.fillStyle = T.ink;
-      roundRect(ctx, 8, 10, W, H, 22);
-      ctx.fill();
-
       ctx.save();
-      roundRect(ctx, 0, 0, W, H, 22);
+      roundRect(ctx, 0, 0, W, H, 18);
       ctx.clip();
-      const bg = ctx.createLinearGradient(0, 0, 0, H);
-      bg.addColorStop(0, T.fieldTop);
-      bg.addColorStop(1, T.fieldBottom);
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, W, H);
 
-      // estrellitas pintadas
-      ctx.fillStyle = T.dots;
-      for (let y = 70; y < this.dividerTop; y += 36) {
-        for (let x = (y / 36) % 2 ? 18 : 36; x < W; x += 36) {
-          ctx.beginPath();
-          ctx.arc(x, y, 2, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-
+      this._renderPitch(ctx);
       this._renderSlots(ctx);
       this._renderPortals(ctx);
       this._renderBumpers(ctx);
@@ -694,186 +745,254 @@
       this._renderPegs(ctx);
       this._renderTraps(ctx);
       this._renderBalls(ctx);
-      this._renderAwning(ctx);
+      this._renderCrowd(ctx);
       this._renderParticles(ctx);
+      this._renderFloaters(ctx);
 
       if (!this.slots.length || this.emptyMessage) {
-        ctx.fillStyle = 'rgba(27,27,47,0.72)';
+        ctx.fillStyle = 'rgba(13,31,20,0.72)';
         ctx.fillRect(0, 0, W, H);
         ctx.fillStyle = '#fff';
-        ctx.font = `700 34px ${T.display}`;
+        ctx.font = `800 44px ${T.display}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(this.emptyMessage || 'Agregá casillas (B) para armar el tablero', W / 2, H / 2);
+        ctx.fillText(this.emptyMessage || 'Agregá casillas (B) para armar la cancha', W / 2, H / 2);
       }
       ctx.restore();
 
       ctx.lineWidth = 6;
-      ctx.strokeStyle = T.ink;
-      roundRect(ctx, 0, 0, W, H, 22);
+      ctx.strokeStyle = '#ffffff';
+      roundRect(ctx, 0, 0, W, H, 18);
       ctx.stroke();
     }
 
-    /** Toldo de rayas con borde festoneado, como un puesto de feria. */
-    _renderAwning(ctx) {
-      const W = this.W;
-      const n = Math.max(8, Math.round(W / 60));
-      const w = W / n;
-      const h = 34;
-      for (let i = 0; i < n; i++) {
-        ctx.fillStyle = i % 2 ? T.awningB : T.awningA;
+    /** Césped cortado a franjas y líneas de cal. */
+    _renderPitch(ctx) {
+      const { W, H } = this;
+      const band = 64;
+      for (let y = 0, i = 0; y < H; y += band, i++) {
+        ctx.fillStyle = i % 2 ? T.grassA : T.grassB;
+        ctx.fillRect(0, y, W, band);
+      }
+      ctx.strokeStyle = T.chalk;
+      ctx.lineWidth = 4;
+      const m = 18;
+      ctx.strokeRect(m, this.crowdH + 8, W - m * 2, this.dividerTop - this.crowdH - 8);
+      // mitad de cancha
+      const my = this.sliderY;
+      ctx.beginPath();
+      ctx.moveTo(m, my);
+      ctx.lineTo(W - m, my);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(W / 2, my, Math.min(90, this.H * 0.08), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = T.chalk;
+      ctx.beginPath();
+      ctx.arc(W / 2, my, 6, 0, Math.PI * 2);
+      ctx.fill();
+      // área grande y chica sobre los arcos
+      const aw = Math.min(W * 0.6, 640);
+      const ah = Math.min(150, (this.dividerTop - this.pegTop) * 0.55);
+      ctx.strokeRect(W / 2 - aw / 2, this.dividerTop - ah, aw, ah);
+      ctx.beginPath();
+      ctx.arc(W / 2, this.dividerTop - ah, 60, Math.PI, 0);
+      ctx.stroke();
+      // córners
+      for (const x of [m, W - m]) {
         ctx.beginPath();
-        ctx.moveTo(i * w, 0);
-        ctx.lineTo((i + 1) * w, 0);
-        ctx.lineTo((i + 1) * w, h);
-        ctx.arc(i * w + w / 2, h, w / 2, 0, Math.PI);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = T.ink;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(i * w + w / 2, h, w / 2, 0, Math.PI);
+        ctx.arc(x, this.dividerTop, 22, x < W / 2 ? -Math.PI / 2 : Math.PI, x < W / 2 ? 0 : -Math.PI / 2);
         ctx.stroke();
       }
+    }
+
+    /** Tribuna con hinchada que se mueve. */
+    _renderCrowd(ctx) {
+      const W = this.W;
+      ctx.fillStyle = T.crowdBg;
+      ctx.fillRect(0, 0, W, this.crowdH);
+      for (const c of this.crowd) {
+        const jump = Math.max(0, Math.sin(this.t * 6 + c.ph)) * 1.6;
+        ctx.fillStyle = c.c;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y - jump, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, this.crowdH - 3, W, 3);
     }
 
     _renderSlots(ctx) {
       const top = this.dividerTop;
       const h = this.floorY - top;
-      ctx.fillStyle = T.ink;
-      ctx.fillRect(0, top - 4, this.W, 4);
       for (const sl of this.slots) {
         const w = sl.x1 - sl.x0;
-        ctx.fillStyle = sl.index % 2 ? T.slotB : T.slotA;
+        // red del arco
+        ctx.fillStyle = T.net;
         ctx.fillRect(sl.x0, top, w, h + 8);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(sl.x0, top, w, h + 8);
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+        ctx.lineWidth = 1.5;
+        for (let d = -h; d < w + h; d += 10) {
+          ctx.beginPath();
+          ctx.moveTo(sl.x0 + d, top);
+          ctx.lineTo(sl.x0 + d + h, top + h + 8);
+          ctx.moveTo(sl.x0 + d + h, top);
+          ctx.lineTo(sl.x0 + d, top + h + 8);
+          ctx.stroke();
+        }
+        ctx.restore();
         if (sl.door > 0) {
-          ctx.fillStyle = `rgba(27,27,47,${0.55 * sl.door})`;
+          ctx.fillStyle = `rgba(10,10,10,${0.5 * sl.door})`;
           ctx.fillRect(sl.x0, top, w, h + 8);
         }
         if (sl.flash > 0) {
-          ctx.fillStyle = hexA(sl.flashColor, 0.6 * sl.flash);
+          ctx.fillStyle = hexA(sl.flashColor, 0.55 * sl.flash);
           ctx.fillRect(sl.x0, top, w, h + 8);
         }
 
         ctx.save();
-        ctx.fillStyle = sl.sealed ? 'rgba(255,255,255,0.75)' : T.ink;
+        ctx.fillStyle = sl.sealed ? 'rgba(255,255,255,0.45)' : '#ffffff';
         ctx.textBaseline = 'middle';
         const cx = (sl.x0 + sl.x1) / 2;
-        ctx.font = `700 15px ${T.font}`;
-        if (w >= 74) {
+        if (w >= 90) {
           ctx.textAlign = 'center';
+          ctx.font = `800 22px ${T.display}`;
           ctx.fillText(fitText(ctx, sl.label, w - 12), cx, top + h * 0.62);
-          ctx.font = `800 12px ${T.font}`;
-          ctx.fillStyle = sl.sealed ? '#ffb3a1' : 'rgba(27,27,47,0.5)';
-          ctx.fillText(sl.sealed ? 'CERRADA' : String(sl.index + 1), cx, top + 26);
+          ctx.font = `800 14px ${T.display}`;
+          ctx.fillStyle = sl.sealed ? T.red : 'rgba(255,255,255,0.6)';
+          ctx.fillText(sl.sealed ? 'CERRADO' : String(sl.index + 1), cx, top + 26);
         } else {
+          ctx.font = `800 ${clamp(Math.round(w * 0.42), 15, 22)}px ${T.display}`;
           ctx.translate(cx, this.floorY - 10);
           ctx.rotate(-Math.PI / 2);
           ctx.textAlign = 'left';
-          ctx.fillText(fitText(ctx, sl.label, h - 30), 0, 0);
+          ctx.fillText(fitText(ctx, sl.label, h - 30), 0, 1);
         }
         ctx.restore();
       }
 
-      ctx.strokeStyle = T.ink;
-      ctx.lineWidth = 6;
+      // postes
       ctx.lineCap = 'round';
       for (const d of this.dividers) {
+        ctx.strokeStyle = T.ink;
+        ctx.lineWidth = 9;
         ctx.beginPath();
         ctx.moveTo(d.ax, d.ay);
         ctx.lineTo(d.bx, d.by);
         ctx.stroke();
+        ctx.strokeStyle = T.post;
+        ctx.lineWidth = 5;
+        ctx.stroke();
       }
+      // travesaño visual
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, top - 2, this.W, 3);
 
-      // puertas corredizas a rayas
+      // puertas: tarjeta roja corrediza
       for (const sl of this.slots) {
         if (sl.door <= 0.01) continue;
         const half = ((sl.x1 - sl.x0) / 2 - 2) * sl.door;
-        const y = top - 6;
-        const jolt = sl.doorFlash > 0 ? Math.sin(sl.doorFlash * 30) * 2 * sl.doorFlash : 0;
+        const y = top - 7;
+        const jolt = sl.doorFlash > 0 ? Math.sin(sl.doorFlash * 30) * 2.5 * sl.doorFlash : 0;
         for (const x of [sl.x0 + 2, sl.x1 - 2 - half]) {
-          ctx.save();
-          roundRect(ctx, x, y + jolt, Math.max(half, 1), 12, 3);
-          ctx.fillStyle = sl.doorFlash > 0.4 ? '#ffffff' : T.door;
+          roundRect(ctx, x, y + jolt, Math.max(half, 1), 14, 3);
+          ctx.fillStyle = sl.doorFlash > 0.4 ? '#ffffff' : T.red;
           ctx.fill();
-          ctx.clip();
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 3.5;
-          for (let sx = x - 14; sx < x + half + 14; sx += 11) {
-            ctx.beginPath();
-            ctx.moveTo(sx, y + 12 + jolt);
-            ctx.lineTo(sx + 12, y + jolt);
-            ctx.stroke();
-          }
-          ctx.restore();
           ctx.strokeStyle = T.ink;
           ctx.lineWidth = 2.5;
-          roundRect(ctx, x, y + jolt, Math.max(half, 1), 12, 3);
           ctx.stroke();
         }
-      }
-
-      for (const d of this.dividers) {
-        ctx.fillStyle = '#ffffff';
-        ctx.strokeStyle = T.ink;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(d.ax, d.ay, 5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        if (sl.door > 0.9 && sl.x1 - sl.x0 >= 30) {
+          // mini tarjeta roja
+          const cx = (sl.x0 + sl.x1) / 2;
+          ctx.save();
+          ctx.translate(cx, top + 22);
+          ctx.rotate(0.2);
+          roundRect(ctx, -7, -10, 14, 20, 2);
+          ctx.fillStyle = T.red;
+          ctx.fill();
+          ctx.strokeStyle = '#fff';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.restore();
+        }
       }
     }
 
     _renderPortals(ctx) {
       for (const p of this.portals) {
-        for (const [x, y, r, f, main] of [[p.x, p.y, p.r, p.flash, true], [p.ex, p.ey, 13, p.exitFlash, false]]) {
-          ctx.save();
-          ctx.fillStyle = main ? T.ink : 'rgba(139,92,246,0.35)';
-          ctx.beginPath();
-          ctx.arc(x, y, r + 2 + f * 3, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.translate(x, y);
-          ctx.rotate(this.t * (main ? 3 : -3));
-          ctx.strokeStyle = T.portal;
-          ctx.lineWidth = 5;
-          ctx.setLineDash([7, 5]);
-          ctx.beginPath();
-          ctx.arc(0, 0, r, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2;
-          ctx.setLineDash([3, 9]);
-          ctx.beginPath();
-          ctx.arc(0, 0, r * 0.55, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-        }
-      }
-    }
-
-    _renderBumpers(ctx) {
-      for (const b of this.bumpers) {
-        const r = b.r + b.flash * 4;
-        ctx.fillStyle = T.ink;
+        // salida (arriba)
+        ctx.save();
+        ctx.globalAlpha = 0.45 + 0.55 * p.exitFlash;
+        ctx.strokeStyle = T.var;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([5, 5]);
         ctx.beginPath();
-        ctx.arc(b.x + 3, b.y + 4, r + 8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = T.bumperRing;
+        ctx.arc(p.ex, p.ey, 14, this.t * -3, this.t * -3 + Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        // entrada: monitor VAR
+        const r = p.r + p.flash * 3;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.fillStyle = '#111';
         ctx.strokeStyle = T.ink;
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(b.x, b.y, r + 8, 0, Math.PI * 2);
+        ctx.arc(0, 0, r + 3, 0, Math.PI * 2);
         ctx.fill();
+        ctx.rotate(this.t * 3);
+        ctx.strokeStyle = T.var;
+        ctx.lineWidth = 4;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.fillStyle = b.flash > 0.4 ? '#ffffff' : T.bumper;
+        ctx.restore();
+        ctx.fillStyle = T.var;
+        ctx.font = `900 13px ${T.display}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('VAR', p.x, p.y + 1);
+      }
+    }
+
+    /** Jugadores vistos desde arriba: camiseta a rayas con número. */
+    _renderBumpers(ctx) {
+      for (const b of this.bumpers) {
+        const r = b.r + b.flash * 4;
+        const c1 = b.team ? T.teamB : T.teamA;
+        const c2 = b.team ? T.teamB2 : T.teamA2;
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
+        ctx.beginPath();
+        ctx.ellipse(b.x + 4, b.y + 6, r + 2, r, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.save();
         ctx.beginPath();
         ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.clip();
+        ctx.fillStyle = c1;
+        ctx.fillRect(b.x - r, b.y - r, r * 2, r * 2);
+        ctx.fillStyle = c2;
+        for (let sx = -r + 6; sx < r; sx += 14) ctx.fillRect(b.x + sx, b.y - r, 6, r * 2);
+        ctx.restore();
+        ctx.strokeStyle = b.flash > 0.3 ? T.yellow : T.ink;
+        ctx.lineWidth = b.flash > 0.3 ? 5 : 3;
         ctx.beginPath();
-        ctx.arc(b.x - r * 0.35, b.y - r * 0.35, r * 0.22, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.font = `900 22px ${T.display}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = T.ink;
+        ctx.strokeText(String(b.num), b.x, b.y + 1);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(String(b.num), b.x, b.y + 1);
       }
     }
 
@@ -882,17 +1001,21 @@
         ctx.save();
         ctx.translate(s.cx, s.cy);
         ctx.rotate(s.angle);
-        ctx.fillStyle = T.spinner;
-        ctx.strokeStyle = T.ink;
-        ctx.lineWidth = 3;
         for (let k = 0; k < 2; k++) {
           roundRect(ctx, -s.len / 2 - s.r, -s.r, s.len + s.r * 2, s.r * 2, s.r);
+          ctx.fillStyle = '#ffffff';
           ctx.fill();
+          ctx.strokeStyle = T.ink;
+          ctx.lineWidth = 3;
           ctx.stroke();
+          // banderines en las puntas
+          ctx.fillStyle = k ? T.red : T.yellow;
+          ctx.fillRect(s.len / 2 - 10, -s.r + 2, 10, s.r * 2 - 4);
+          ctx.fillRect(-s.len / 2, -s.r + 2, 10, s.r * 2 - 4);
           ctx.rotate(Math.PI / 2);
         }
         ctx.restore();
-        ctx.fillStyle = T.awningA;
+        ctx.fillStyle = T.yellow;
         ctx.strokeStyle = T.ink;
         ctx.lineWidth = 3;
         ctx.beginPath();
@@ -902,30 +1025,46 @@
       }
     }
 
+    /** Arquero que va y viene. */
     _renderSlider(ctx) {
       const s = this.slider;
-      ctx.strokeStyle = 'rgba(255,255,255,0.3)';
-      ctx.lineWidth = 3;
-      ctx.setLineDash([2, 10]);
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(this.W / 2 - s.amp - s.len / 2, s.y);
-      ctx.lineTo(this.W / 2 + s.amp + s.len / 2, s.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = T.slider;
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      roundRect(ctx, -s.len / 2 - s.r + 4, -s.r + 6, s.len + s.r * 2, s.r * 2, s.r);
+      ctx.fill();
+      roundRect(ctx, -s.len / 2 - s.r, -s.r, s.len + s.r * 2, s.r * 2, s.r);
+      ctx.fillStyle = T.keeper;
+      ctx.fill();
       ctx.strokeStyle = T.ink;
       ctx.lineWidth = 3;
-      roundRect(ctx, s.x - s.len / 2 - s.r, s.y - s.r, s.len + s.r * 2, s.r * 2, s.r);
+      ctx.stroke();
+      // guantes
+      for (const gx of [-s.len / 2, s.len / 2]) {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(gx, 0, s.r + 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      // cabeza
+      ctx.fillStyle = '#f2c094';
+      ctx.beginPath();
+      ctx.arc(0, 0, s.r + 2, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      ctx.fillStyle = '#3b2314';
+      ctx.beginPath();
+      ctx.arc(0, -2, s.r - 1, Math.PI, 0);
+      ctx.fill();
+      ctx.restore();
     }
 
     _renderPegs(ctx) {
-      ctx.strokeStyle = T.ink;
       ctx.lineWidth = 2;
+      ctx.strokeStyle = T.ink;
       for (const p of this.pegs) {
-        ctx.fillStyle = p.flash > 0.2 ? T.pegHit : T.peg;
+        ctx.fillStyle = p.flash > 0.2 ? T.yellow : '#ffffff';
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r + p.flash * 1.5, 0, Math.PI * 2);
         ctx.fill();
@@ -934,75 +1073,128 @@
     }
 
     _renderTraps(ctx) {
+      // conos
       for (const m of this.miniBumpers) {
         const r = m.r + m.flash * 3;
-        ctx.fillStyle = m.flash > 0.4 ? '#ffffff' : T.mini;
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
+        ctx.beginPath();
+        ctx.arc(m.x + 3, m.y + 4, r + 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = m.flash > 0.4 ? T.yellow : T.cone;
         ctx.strokeStyle = T.ink;
         ctx.lineWidth = 3;
-        // estrella de 8 puntas
         ctx.beginPath();
-        for (let i = 0; i < 16; i++) {
-          const a = (i / 16) * Math.PI * 2 + this.t * 0.8;
-          const rr = i % 2 ? r * 0.7 : r * 1.15;
-          ctx.lineTo(m.x + Math.cos(a) * rr, m.y + Math.sin(a) * rr);
-        }
-        ctx.closePath();
+        ctx.arc(m.x, m.y, r + 3, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, r * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = T.cone;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, r * 0.3, 0, Math.PI * 2);
+        ctx.fill();
       }
-      ctx.lineCap = 'round';
+      // barreras de jugadores
       for (const d of this.deflectors) {
+        ctx.lineCap = 'round';
         ctx.strokeStyle = T.ink;
         ctx.lineWidth = d.r * 2 + 5;
         ctx.beginPath();
         ctx.moveTo(d.ax, d.ay);
         ctx.lineTo(d.bx, d.by);
         ctx.stroke();
-        ctx.strokeStyle = d.flash > 0.3 ? T.pegHit : T.deflector;
+        ctx.strokeStyle = d.flash > 0.3 ? T.yellow : '#ffffff';
         ctx.lineWidth = d.r * 2 - 1;
         ctx.stroke();
+        const c = d.team ? T.teamB : T.teamA;
+        for (let i = 0; i < 3; i++) {
+          const t = (i + 0.5) / 3;
+          const x = d.ax + (d.bx - d.ax) * t;
+          const y = d.ay + (d.by - d.ay) * t;
+          ctx.fillStyle = c;
+          ctx.strokeStyle = T.ink;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
       }
     }
 
+    /** Pelotas de fútbol con aro del color de la opción. */
     _renderBalls(ctx) {
       for (const b of this.balls) {
         for (let i = 0; i < b.trail.length; i++) {
           const t = b.trail[i];
           const a = (i + 1) / b.trail.length;
-          ctx.fillStyle = hexA(b.color, 0.28 * a);
+          ctx.fillStyle = hexA(b.color, 0.3 * a);
           ctx.beginPath();
           ctx.arc(t.x, t.y, b.r * (0.4 + 0.5 * a), 0, Math.PI * 2);
           ctx.fill();
         }
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
+        ctx.beginPath();
+        ctx.arc(b.x + 3, b.y + 4, b.r, 0, Math.PI * 2);
+        ctx.fill();
+        // aro de color
         ctx.fillStyle = b.color;
         ctx.strokeStyle = T.ink;
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.arc(b.x, b.y, b.r + 3.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        // pelota
+        ctx.save();
+        ctx.translate(b.x, b.y);
         ctx.beginPath();
-        ctx.arc(b.x - b.r * 0.35, b.y - b.r * 0.35, b.r * 0.28, 0, Math.PI * 2);
+        ctx.arc(0, 0, b.r, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
         ctx.fill();
+        ctx.clip();
+        ctx.rotate(b.rot);
+        ctx.fillStyle = '#16161a';
+        pentagon(ctx, 0, 0, b.r * 0.38, 0);
+        for (let i = 0; i < 5; i++) {
+          const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
+          pentagon(ctx, Math.cos(a) * b.r * 0.98, Math.sin(a) * b.r * 0.98, b.r * 0.34, a + Math.PI);
+        }
+        ctx.strokeStyle = '#16161a';
+        ctx.lineWidth = 1.2;
+        for (let i = 0; i < 5; i++) {
+          const a = (i / 5) * Math.PI * 2 - Math.PI / 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * b.r * 0.38, Math.sin(a) * b.r * 0.38);
+          ctx.lineTo(Math.cos(a) * b.r * 0.7, Math.sin(a) * b.r * 0.7);
+          ctx.stroke();
+        }
+        ctx.restore();
+        ctx.strokeStyle = T.ink;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.stroke();
       }
-      ctx.font = `700 13px ${T.font}`;
+      ctx.font = `800 17px ${T.display}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (const b of this.balls) {
         if (!b.label) continue;
-        const text = fitText(ctx, b.label, 130);
+        const text = fitText(ctx, b.label, 150);
         const tw = ctx.measureText(text).width + 16;
         const lx = clamp(b.x, tw / 2 + 4, this.W - tw / 2 - 4);
-        const ly = b.y - b.r - 16;
-        ctx.fillStyle = '#ffffff';
+        const ly = b.y - b.r - 20;
+        roundRect(ctx, lx - tw / 2, ly - 12, tw, 24, 6);
+        ctx.fillStyle = b.color;
+        ctx.fill();
         ctx.strokeStyle = T.ink;
         ctx.lineWidth = 2.5;
-        roundRect(ctx, lx - tw / 2, ly - 11, tw, 22, 11);
-        ctx.fill();
         ctx.stroke();
         ctx.fillStyle = T.ink;
-        ctx.fillText(text, lx, ly + 0.5);
+        ctx.fillText(text, lx, ly + 1);
       }
     }
 
@@ -1017,9 +1209,40 @@
         ctx.restore();
       }
     }
+
+    _renderFloaters(ctx) {
+      for (const f of this.floaters) {
+        const a = clamp(f.life / 0.5, 0, 1);
+        const sc = 1 + (1.3 - f.life) * 0.4;
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.translate(f.x, f.y);
+        ctx.scale(sc, sc);
+        ctx.rotate(-0.08);
+        ctx.font = `italic 900 34px ${T.display}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = T.ink;
+        ctx.strokeText(f.text, 0, 0);
+        ctx.fillStyle = T.yellow;
+        ctx.fillText(f.text, 0, 0);
+        ctx.restore();
+      }
+    }
   }
 
   /* ---------------------------------------------------------------- utils */
+
+  function pentagon(ctx, x, y, r, rot) {
+    ctx.beginPath();
+    for (let i = 0; i < 5; i++) {
+      const a = rot + (i / 5) * Math.PI * 2 - Math.PI / 2;
+      ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
 
   function roundRect(ctx, x, y, w, h, r) {
     r = Math.max(0, Math.min(r, w / 2, h / 2));
