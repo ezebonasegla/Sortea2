@@ -188,7 +188,7 @@
       // de arriba hacia abajo: jugadores, arquero, puntitos (toda la mitad),
       // fila de hélices y, con aire libre debajo, los arcos
       this.bumperY = [this.crowdH + 70, this.crowdH + 114];
-      this.sliderY = this.bumperY[1] + 24 + 40;
+      this.sliderY = this.crowdH + 190; // arquero debajo del cañón (sin jugadores arriba)
       this.pegTop = this.sliderY + 38;
       // dos filas de hélices intercaladas, con bastante aire libre antes de los arcos
       this.spinnerY = this.dividerTop - 90 - 48;      // fila de abajo
@@ -228,11 +228,7 @@
       }
 
       // jugadores (bumpers)
-      const nb = Math.max(3, Math.round(W / 190));
-      this.bumpers = [];
-      for (let i = 0; i < nb; i++) {
-        this.bumpers.push({ x: (W * (i + 1)) / (nb + 1), y: this.bumperY[i % 2], r: 24, flash: 0, team: i % 2, num: 2 + ((i * 7) % 21) });
-      }
+      this.bumpers = []; // sin jugadores arriba: el cañón tira a campo abierto
 
       // molinetes en cruz
       const ns = Math.max(4, Math.round(W / 200));
