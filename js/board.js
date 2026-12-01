@@ -25,7 +25,7 @@
   const CELL = 40;             // grilla espacial para buscar puntitos cercanos
   const SPAWN_DELAY = 220;     // pasos entre "¡disparo!" y la salida (animación del cañón)
   const MAX_SIM_STEPS = Math.round(18 / DT);
-  const MAX_CANDIDATES = 1600;
+  const MAX_CANDIDATES = 3000;
   const AIM_MIN = (186 * Math.PI) / 180; // puntería del cañón: de casi horizontal...
   const AIM_MAX = (262 * Math.PI) / 180; // ...a casi vertical, siempre hacia la izquierda
   const BARREL = 58;
@@ -186,11 +186,13 @@
       this.slotW = W / n;
       this.crowdH = 46;
       // zona de arriba compacta: deja más alto para los arcos y los puntitos
+      // de arriba hacia abajo: jugadores, arquero, puntitos (toda la mitad),
+      // fila de hélices y, con aire libre debajo, los arcos
       this.bumperY = [this.crowdH + 70, this.crowdH + 114];
-      this.spinnerY = this.bumperY[1] + 24 + 48 + 26;
-      this.sliderY = this.spinnerY + 48 + 36;
+      this.sliderY = this.bumperY[1] + 24 + 40;
       this.pegTop = this.sliderY + 38;
-      this.pegBottom = this.dividerTop - 48;
+      this.spinnerY = this.dividerTop - 34 - 48;
+      this.pegBottom = this.spinnerY - 48 - 30;
       this.cannon.x = W - 36;
       this.cannon.y = this.crowdH + 118;
 
@@ -232,7 +234,7 @@
       }
 
       // molinetes en cruz
-      const ns = Math.max(2, Math.round(W / 300));
+      const ns = Math.max(3, Math.round(W / 230));
       this.spinners = [];
       for (let i = 0; i < ns; i++) {
         this.spinners.push({ cx: (W * (i + 0.5)) / ns, cy: this.spinnerY, len: 84, angle: rand() * Math.PI, omega: 2.3, r: 6 });
@@ -283,10 +285,16 @@
       };
 
       this.portals = [];
-      const np = W > 800 ? 2 : 1;
+      // VAR: varios, con salidas repartidas a lo ancho (mezclan la cancha de punta a punta)
+      const np = Math.max(3, Math.round(W / 250));
+      const exits = Array.from({ length: np }, (_, i) => 60 + ((i + 0.5) / np) * (W - 200));
+      for (let i = exits.length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1));
+        [exits[i], exits[j]] = [exits[j], exits[i]];
+      }
       for (let i = 0; i < np; i++) {
-        const p = place(20);
-        if (p) this.portals.push({ x: p.x, y: p.y, r: 17, ex: 70 + rand() * (W - 200), ey: this.crowdH + 40, flash: 0, exitFlash: 0 });
+        const p = place(29);
+        if (p) this.portals.push({ x: p.x, y: p.y, r: 26, ex: exits[i], ey: this.crowdH + 40, flash: 0, exitFlash: 0 });
       }
 
       this.miniBumpers = [];
@@ -858,7 +866,7 @@
                 if (b.lastPeg !== p) {
                   b.lastPeg = p;
                   // rebote de pinball: algo de efecto al azar, nunca cae "limpia" ni rebota muy alto
-                  b.vx += (rng() - 0.5) * 150;
+                  b.vx += (rng() - 0.5) * 260;
                   if (Math.abs(b.vx) < 60) b.vx = (rng() < 0.5 ? -1 : 1) * (60 + rng() * 120);
                   if (b.vy < -160) b.vy *= 0.45;
                 }
@@ -869,7 +877,7 @@
       }
 
       for (const bu of this.bumpers) {
-        if (this._circle(b, bu.x, bu.y, bu.r, 0.7, null, 180 + rng() * 220)) this._flash(bu);
+        if (this._circle(b, bu.x, bu.y, bu.r, 0.7, null, 260 + rng() * 400)) this._flash(bu);
       }
       for (const mb of this.miniBumpers) {
         if (this._circle(b, mb.x, mb.y, mb.r, 0.7, null, 200 + rng() * 260)) this._flash(mb);
@@ -889,8 +897,8 @@
       const sl = this.slider;
       this._capsule(b, sl.x - sl.len / 2, sl.y, sl.x + sl.len / 2, sl.y, sl.r, 0.6, sl);
 
-      // VAR: teletransporta la pelota arriba (máx. 2 veces)
-      if (b.teleports < 2 && b.portalCd <= 0) {
+      // VAR: teletransporta la pelota arriba (máx. 3 veces)
+      if (b.teleports < 3 && b.portalCd <= 0) {
         for (const p of this.portals) {
           if (Math.hypot(b.x - p.x, b.y - p.y) < p.r) {
             this._burst(p.x, p.y, T.var, 14);
