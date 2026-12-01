@@ -152,8 +152,19 @@
       const bw = w;
       const bh = w * 1.2;
       const k = Math.min(bw / img.naturalWidth, bh / img.naturalHeight);
-      const dw = img.naturalWidth * k;
-      const dh = img.naturalHeight * k;
+      const dw = img.naturalWidth * k * 0.84;
+      const dh = img.naturalHeight * k * 0.84;
+      // placa clara de fondo para que se lean los escudos oscuros sobre la red
+      ctx.save();
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.strokeStyle = '#0d1f14';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x - bw / 2, y - bh / 2, bw, bh, bw * 0.22);
+      else ctx.rect(x - bw / 2, y - bh / 2, bw, bh);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
       ctx.drawImage(img, x - dw / 2, y - dh / 2, dw, dh);
       return;
     }
