@@ -8,6 +8,7 @@ window.SORTEA2_CRESTS = {
   "CAR": "assets/crests/CAR.svg",
   "CHA": "assets/crests/CHA.svg",
   "DER": "assets/crests/DER.svg",
+  "LIN": "assets/crests/LIN.svg",
   "MID": "assets/crests/MID.svg",
   "MIL": "assets/crests/MIL.svg",
   "NOR": "assets/crests/NOR.svg",
@@ -21,5 +22,6 @@ window.SORTEA2_CRESTS = {
   "WAT": "assets/crests/WAT.svg",
   "WBA": "assets/crests/WBA.svg",
   "WHU": "assets/crests/WHU.svg",
-  "WOL": "assets/crests/WOL.svg"
+  "WOL": "assets/crests/WOL.svg",
+  "WRE": "assets/crests/WRE.svg"
 };
