@@ -8,9 +8,9 @@ Abrí `index.html` en el navegador (no requiere instalar nada ni servidor).
 
 - **La cancha ocupa toda la pantalla.** Arriba hay un marcador (pelotas, ronda, arcos) y tres botones que abren paneles: **Opciones**, **Ajustes** e **Historial**. Se cierran con la ✕, tocando afuera o con `Esc`.
 - **Patear (botón único o `Espacio`):**
-  1. En el medio de la cancha corre una cinta de nombres que elige quién(es) patean (una pasada por pelota del tiro). Se saltea tocándola o con `Enter`.
+  1. Arriba de la cancha corre una cinta de nombres que revela quién patea, **turno por turno** (se saltea tocándola o con `Enter`). Medio segundo después aparece su fuerza.
   2. Para cada pateador aparece su turno: **"Patea NOMBRE"** con la **fuerza** de 5 % a 100 % (de a 5 %, con el deslizador, `−`/`+` o las flechas) o **Aleatoria** (`R`), que hace girar el medidor y frena en un valor al azar.
-  3. **¡Disparar!** (`Espacio`): la pelota sale del **cañón de la derecha** y desde ahí es física pura.
+  3. **¡Disparar!** (`Espacio`): la pelota sale del **cañón de la derecha** y desde ahí es física pura. La cinta del siguiente pateador arranca enseguida, mientras la pelota vuela.
   En Ajustes se puede poner la fuerza en **Siempre aleatoria** para que el juego decida solo.
 - **Ejemplo 24 × 24:** viene cargado al abrir (24 nombres y 24 puestos, eliminando A y B, 4 por tiro). Se recarga desde Opciones.
 - **Agregar opciones (panel Opciones):** escribí y presioná `Enter`; si pegás una lista (líneas, comas o `;`) se agregan todas. El botón de carga masiva permite pegar listas largas o generar números con prefijo.
@@ -20,6 +20,7 @@ Abrí `index.html` en el navegador (no requiere instalar nada ni servidor).
   - Velocidad de caída (0.25× a 3×).
   - Pelotas por tiro (1 a 20).
 - **Historial:** copiar, exportar CSV, limpiar. Todo se guarda en `localStorage`.
+- **Reiniciar** (arriba, y en Opciones): pide un segundo clic y deja el sorteo en cero: historial vacío, todos los arcos abiertos, todas las pelotas en juego y la ronda en curso cancelada. Las listas de nombres se conservan.
 
 El tablero se adapta a la forma de la pantalla para que arcos y pelotas se vean lo más grandes posible. En el celular conviene ponerlo horizontal cuando hay muchos arcos.
 

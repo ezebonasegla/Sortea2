@@ -191,6 +191,43 @@
     });
   }
 
+  /** Reinicia el sorteo: historial vacío, todos los arcos abiertos y todas las pelotas en juego. */
+  function resetAll() {
+    if (!armed('reset-all', 'Hacé clic de nuevo para reiniciar todo (historial, arcos y pelotas)')) return;
+    clearTimeout(rollTimer);
+    roundToken++;
+    if (drawState) drawState = null;
+    $('#draw-overlay').hidden = true;
+    spinning = false;
+    shotQueue = [];
+    shotChain = Promise.resolve();
+    aiming = null;
+    firing = false;
+    $('#aim').classList.remove('busy');
+    board.clearBalls();
+    board.aim.active = false;
+    board.paused = false;
+    resultQueue.length = 0;
+    currentResult = null;
+    $('#result-modal').hidden = true;
+    roundActive = false;
+    inFlight = 0;
+    pending = [];
+    for (const o of [...state.a, ...state.b]) o.out = false;
+    state.history = [];
+    state.round = 0;
+    save();
+    renderLists();
+    renderHistory();
+    syncBoard();
+    board.shuffleTraps();
+    if (openDrawer) setDrawer(null);
+    updateControls();
+    toast('Listo: sorteo reiniciado');
+  }
+  $('#btn-reset-all').addEventListener('click', resetAll);
+  $('#btn-reset-all-2').addEventListener('click', resetAll);
+
   $('#btn-restore-all').addEventListener('click', () => {
     let n = 0;
     for (const o of [...state.a, ...state.b]) if (o.out) { o.out = false; n++; }
@@ -392,9 +429,9 @@
     const start = center(3);
     const windUp = start + pitch * 0.7;          // amague hacia el otro lado
     const over = target - pitch * (0.45 + Math.random() * 0.35); // se pasa
-    const T0 = 260;
-    const T1 = first ? 2900 : 2000;
-    const T2 = 650;
+    const T0 = 180;
+    const T1 = first ? 1400 : 1000;
+    const T2 = 420;
     let hot = -1;
     let raf = 0;
     const t0 = performance.now();
@@ -521,8 +558,8 @@
       toast('Faltan opciones activas');
       return;
     }
-    $('#draw-overlay').hidden = true;
-    drawBalls(startRound);
+    if (openDrawer) setDrawer(null);
+    startRound(pickBalls()); // quiénes patean se sortea ya (crypto); la cinta lo revela turno a turno
   }
 
   function startRound(picks) {
@@ -537,8 +574,51 @@
     board.exclusive = state.config.removeB;
     board.sealOnLand = state.config.removeB;
     shotQueue = picks.map((o, i) => ({ person: o, order: i + 1 }));
+    roundPicks = picks;
+    roundToken++;
     save();
     nextShooter();
+  }
+
+  let roundPicks = [];
+  let roundToken = 0; // invalida animaciones pendientes al reiniciar
+
+  /** La cinta (arriba de la cancha) revela quién patea y enseguida aparece su fuerza. */
+  function revealShooter(turn, then) {
+    spinning = true;
+    updateControls();
+    const ov = $('#draw-overlay');
+    const title = $('#draw-title');
+    title.classList.remove('win');
+    title.textContent = roundSize > 1 ? `¿Quién patea? · ${turn.order} de ${roundSize}` : '¿Quién patea?';
+    $('#draw-picked').innerHTML = '';
+    ov.hidden = false;
+    const earlier = roundPicks.slice(0, turn.order - 1);
+    const pool = activeA().filter((o) => !earlier.includes(o));
+    let finish = null;
+    let timer = 0;
+    const token = roundToken;
+    const done = () => {
+      clearTimeout(timer);
+      if (token !== roundToken) return;
+      drawState = null;
+      spinning = false;
+      ov.hidden = true;
+      then();
+    };
+    finish = spinRibbon(pool.length ? pool : [turn.person], turn.person, turn.order === 1, () => {
+      finish = null;
+      title.textContent = `¡Patea ${turn.person.label}!`;
+      title.classList.add('win');
+      ribbonBurst(turn.person.color);
+      timer = setTimeout(done, 520);
+    });
+    drawState = {
+      skip() {
+        if (finish) finish();
+        else done();
+      },
+    };
   }
 
   function nextShooter() {
@@ -547,8 +627,13 @@
       aiming = null;
       board.aim.active = false;
       updateControls();
+      endRoundIfDone();
       return;
     }
+    revealShooter(turn, () => showAim(turn));
+  }
+
+  function showAim(turn) {
     aiming = turn;
     const o = turn.person;
     $('#aim-dot').style.background = o.color;
@@ -561,7 +646,7 @@
     setForce(state.config.lastForce || 50);
     board.aim.active = true;
     updateControls();
-    if (state.config.forceMode === 'random') setTimeout(() => fire(null), 700);
+    if (state.config.forceMode === 'random') setTimeout(() => fire(null), 350);
     else setTimeout(() => $('#aim-fire').focus(), 50);
   }
 
@@ -574,40 +659,47 @@
   }
 
   /** Dispara al pateador actual. force null = aleatoria (la decide el juego, de a 5 %). */
+  // los disparos se encadenan: el cañón calcula uno por vez, pero la cinta del
+  // siguiente pateador arranca apenas se dispara (todo en paralelo, sin esperas)
+  let shotChain = Promise.resolve();
+
+  /** Dispara al pateador actual. force null = aleatoria (la decide el juego, de a 5 %). */
   function fire(force) {
     if (!aiming || firing) return;
     const turn = aiming;
     const random = force == null;
-    firing = true;
-    $('#aim').classList.add('busy');
     const go = (f) => {
+      firing = false;
+      $('#aim-out').classList.remove('rolling');
       if (!random) {
         state.config.lastForce = f;
         save();
       }
-      $('#status').textContent = 'Apuntando…';
+      aiming = null; // turno consumido: no se puede disparar dos veces con el mismo pateador
+      board.aim.active = false;
       const o = turn.person;
-      board.shoot({ id: o.id, label: o.label, color: o.color, meta: { order: turn.order, force: f, random } }, f).then(() => {
-        firing = false;
-        $('#aim').classList.remove('busy');
-        $('#aim-out').classList.remove('rolling');
-        nextShooter();
+      const token = roundToken;
+      shotChain = shotChain.then(() => {
+        if (token !== roundToken || !roundActive) return null;
+        return board.shoot({ id: o.id, label: o.label, color: o.color, meta: { order: turn.order, force: f, random } }, f);
       });
+      nextShooter(); // la cinta del siguiente arranca ya
     };
     if (!random) return go(setForce(force));
     // fuerza aleatoria: el medidor gira y frena en un valor al azar
+    firing = true;
     const final = (1 + rnd(20)) * 5;
     const out = $('#aim-out');
     out.classList.add('rolling');
     let n = 0;
     const roll = () => {
-      if (n++ < 14) {
+      if (n++ < 12) {
         setForce((1 + rnd(20)) * 5);
-        rollTimer = setTimeout(roll, 40 + n * 12);
+        rollTimer = setTimeout(roll, 35 + n * 10);
       } else {
         setForce(final);
         out.classList.remove('rolling');
-        rollTimer = setTimeout(() => go(final), 350);
+        rollTimer = setTimeout(() => go(final), 300);
       }
     };
     roll();
@@ -653,7 +745,7 @@
   }
 
   function endRoundIfDone() {
-    if (!roundActive || inFlight > 0 || currentResult || aiming || shotQueue.length) return;
+    if (!roundActive || inFlight > 0 || currentResult || aiming || spinning || shotQueue.length) return;
     roundActive = false;
     if (boardDirty) syncBoard();
     updateControls();
@@ -884,7 +976,7 @@
 
   $('#btn-launch').addEventListener('click', launch);
   document.addEventListener('keydown', (e) => {
-    if (drawState && ['Enter', 'Escape', ' '].includes(e.key)) {
+    if (drawState && modal.hidden && ['Enter', 'Escape', ' '].includes(e.key)) {
       e.preventDefault();
       drawState.skip();
       return;
