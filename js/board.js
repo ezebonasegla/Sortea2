@@ -19,9 +19,9 @@
   const MAX_SPEED = 2300;
   const SLOT_H = 200;
   const SLOT_MIN_W = 48;
-  const BALL_R = 12;
-  const ROW_GAP = 30;          // grilla de puntitos densa
-  const COL_GAP = 36;
+  const BALL_R = 11;
+  const ROW_GAP = 34;          // grilla de puntitos (con aire para que la pelota fluya)
+  const COL_GAP = 42;
   const CELL = 40;             // grilla espacial para buscar puntitos cercanos
   const SPAWN_DELAY = 220;     // pasos entre "¡disparo!" y la salida (animación del cañón)
   const MAX_SIM_STEPS = Math.round(18 / DT);
@@ -665,7 +665,11 @@
           this._smoke(b.x, b.y, p.angle);
         }
       }
-      for (const b of this.balls) this._stepBall(b, dt);
+      for (const b of this.balls) {
+        b.px = b.x;
+        b.py = b.y;
+        this._stepBall(b, dt);
+      }
     }
 
     _stepBall(b, dt) {
@@ -748,18 +752,18 @@
       }
 
       // anti-atascos (deterministas: usan el azar propio de la pelota)
-      if (b.still > 0.5) {
-        b.vx = (rng() < 0.5 ? -1 : 1) * (200 + rng() * 140);
-        b.vy = -260;
+      if (b.still > 0.9) {
+        b.vx = (rng() < 0.5 ? -1 : 1) * (120 + rng() * 80);
+        b.vy = -140;
         b.still = 0;
       }
       if (b.y > b.bestY + 20) {
         b.bestY = b.y;
         b.noProg = 0;
-      } else if ((b.noProg += dt) > 1.6) {
+      } else if ((b.noProg += dt) > 2.6) {
         b.noProg = 0;
-        b.vx = (rng() < 0.5 ? -1 : 1) * (220 + rng() * 160);
-        b.vy = Math.min(b.vy, -180);
+        b.vx = (rng() < 0.5 ? -1 : 1) * (160 + rng() * 120);
+        b.vy = Math.min(b.vy, -120);
       }
     }
 
@@ -866,14 +870,17 @@
             const cell = this.pegGrid.get(gx * 1000 + gy);
             if (!cell) continue;
             for (const p of cell) {
-              if (this._circle(b, p.x, p.y, p.r, 0.6)) {
+              if (this._circle(b, p.x, p.y, p.r, 0.5)) {
                 this._flash(p);
                 if (b.lastPeg !== p) {
                   b.lastPeg = p;
-                  // rebote de pinball: algo de efecto al azar, nunca cae "limpia" ni rebota muy alto
-                  b.vx += (rng() - 0.5) * 260;
-                  if (Math.abs(b.vx) < 60) b.vx = (rng() < 0.5 ? -1 : 1) * (60 + rng() * 120);
-                  if (b.vy < -160) b.vy *= 0.45;
+                  // rebote natural: misma rapidez, dirección apenas desviada (efecto de la pelota)
+                  const sp = Math.hypot(b.vx, b.vy);
+                  const a = Math.atan2(b.vy, b.vx) + (rng() - 0.5) * 0.5;
+                  b.vx = Math.cos(a) * sp;
+                  b.vy = Math.sin(a) * sp;
+                  // si cae justo encima del puntito, se va suave hacia un costado
+                  if (Math.abs(b.vx) < 35) b.vx += (rng() < 0.5 ? -1 : 1) * (35 + rng() * 45);
                 }
               }
             }
@@ -913,6 +920,8 @@
             b.vy = -120 - rng() * 220;
             b.trail = [];
             b.teleports++;
+            b.px = b.x; // sin estela de interpolación al teletransportarse
+            b.py = b.y;
             b.bestY = b.y;
             b.noProg = 0;
             b.portalCd = 0.6;
@@ -1008,7 +1017,7 @@
           if (b.landed) {
             if (b.trail.length) b.trail.shift();
           } else {
-            b.trail.push({ x: b.x, y: b.y });
+            b.trail.push({ x: b.rx ?? b.x, y: b.ry ?? b.y });
             if (b.trail.length > 8) b.trail.shift();
           }
         }
@@ -1722,6 +1731,13 @@
 
     /** Pelotas de fútbol con aro del color de la opción. */
     _renderBalls(ctx) {
+      // posición suave: interpola entre el último paso de física y el anterior
+      const alpha = this.paused ? 1 : clamp(this.acc / DT, 0, 1);
+      for (const b of this.balls) {
+        if (b.landed) continue;
+        b.rx = b.px == null ? b.x : b.px + (b.x - b.px) * alpha;
+        b.ry = b.py == null ? b.y : b.py + (b.y - b.py) * alpha;
+      }
       for (const b of this.balls) {
         if (b.landed) continue;
         for (let i = 0; i < b.trail.length; i++) {
@@ -1734,19 +1750,19 @@
         }
         ctx.fillStyle = 'rgba(0,0,0,0.25)';
         ctx.beginPath();
-        ctx.arc(b.x + 3, b.y + 4, b.r, 0, Math.PI * 2);
+        ctx.arc(b.rx + 3, b.ry + 4, b.r, 0, Math.PI * 2);
         ctx.fill();
         // aro de color
         ctx.fillStyle = b.color;
         ctx.strokeStyle = T.ink;
         ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.arc(b.x, b.y, b.r + 3.5, 0, Math.PI * 2);
+        ctx.arc(b.rx, b.ry, b.r + 3.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         // pelota
         ctx.save();
-        ctx.translate(b.x, b.y);
+        ctx.translate(b.rx, b.ry);
         ctx.beginPath();
         ctx.arc(0, 0, b.r, 0, Math.PI * 2);
         ctx.fillStyle = '#ffffff';
@@ -1772,7 +1788,7 @@
         ctx.strokeStyle = T.ink;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.arc(b.rx, b.ry, b.r, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.font = `800 17px ${T.display}`;
@@ -1782,8 +1798,8 @@
         if (!b.label || b.landed) continue;
         const text = fitText(ctx, b.label, 150);
         const tw = ctx.measureText(text).width + 16;
-        const lx = clamp(b.x, tw / 2 + 4, this.W - tw / 2 - 4);
-        const ly = b.y - b.r - 20;
+        const lx = clamp(b.rx, tw / 2 + 4, this.W - tw / 2 - 4);
+        const ly = b.ry - b.r - 20;
         roundRect(ctx, lx - tw / 2, ly - 12, tw, 24, 6);
         ctx.fillStyle = b.color;
         ctx.fill();
