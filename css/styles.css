@@ -157,7 +157,7 @@ kbd {
 .stage-status { font-size: 15px; color: #b9c9be; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stage-status b { color: #fff; }
 .btn-draw, .btn-launch { height: 50px; font-size: 20px; padding: 0 18px; border-radius: 12px; }
-.btn-launch { min-width: 170px; }
+.btn-launch { min-width: 240px; height: 56px; font-size: 24px; }
 
 .next-up { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .next-up .lead { font-family: var(--display); font-weight: 800; font-size: 14px; letter-spacing: .06em; text-transform: uppercase; color: var(--yellow); margin-right: 2px; }
@@ -429,7 +429,7 @@ input[type=range] { width: 100%; accent-color: var(--grass); height: 26px; }
   .stage { padding: 6px; gap: 6px; }
   .stage-bar { flex-wrap: wrap; padding: 8px; }
   .stage-info { flex-basis: 100%; padding: 0 4px; }
-  .btn-draw, .btn-launch { flex: 1; min-width: 0; font-size: 18px; height: 48px; }
+  .btn-launch { flex: 1; min-width: 0; font-size: 22px; height: 52px; }
   .btn-draw kbd, .btn-launch kbd { display: none; }
   .drawer-body.two-col { display: flex; overflow: auto; }
   .drawer-body.two-col .card { flex: none; }

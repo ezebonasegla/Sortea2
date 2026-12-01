@@ -7,7 +7,7 @@ Sorteador tipo pinball sobre una cancha de fútbol: las **pelotas (A)** caen reb
 Abrí `index.html` en el navegador (no requiere instalar nada ni servidor).
 
 - **La cancha ocupa toda la pantalla.** Arriba hay un marcador (pelotas, ronda, arcos) y tres botones que abren paneles: **Opciones**, **Ajustes** e **Historial**. Se cierran con la ✕, tocando afuera o con `Esc`.
-- **Sortear pelota (`S`):** en el medio de la cancha aparece una cinta de nombres que corre, frena pasándose un poco, vuelve y elige; una por cada pelota del tiro. Se saltea tocando la cinta o con `Enter`. **Patear (`Espacio`)** suelta exactamente esas; si pateás sin sortear antes, se eligen al azar en el momento.
+- **Patear (botón único o `Espacio`):** primero aparece en el medio de la cancha una cinta de nombres que corre, frena pasándose un poco, vuelve y elige (una pasada por cada pelota del tiro); al terminar, las elegidas se patean solas. La cinta se saltea tocándola o con `Enter`.
 - **Ejemplo 24 × 24:** viene cargado al abrir (24 nombres y 24 puestos, eliminando A y B, 4 por tiro). Se recarga desde Opciones.
 - **Agregar opciones (panel Opciones):** escribí y presioná `Enter`; si pegás una lista (líneas, comas o `;`) se agregan todas. El botón de carga masiva permite pegar listas largas o generar números con prefijo.
 - **Ajustes:**

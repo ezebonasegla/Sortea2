@@ -281,9 +281,6 @@
     const pill = $('#history-pill');
     pill.hidden = !state.history.length;
     pill.textContent = state.history.length;
-    const drawBtn = $('#btn-draw');
-    drawBtn.disabled = roundActive || spinning || !a || !b;
-    $('span', drawBtn).textContent = k > 1 ? `Sortear ${k} pelotas` : 'Sortear pelota';
     if (!spinning) {
       $('#draw-overlay').hidden = true;
     const pre = validPending().map((id) => state.a.find((o) => o.id === id));
@@ -418,7 +415,7 @@
   }
 
   /** Sortea qué pelota(s) caen con una cinta épica en el medio de la cancha. */
-  function drawBalls() {
+  function drawBalls(then) {
     if (roundActive || spinning || !$('#result-modal').hidden || !$('#bulk-modal').hidden) return;
     const pool = activeA();
     if (!pool.length || !activeB().length) return toast('Faltan opciones activas');
@@ -449,7 +446,10 @@
       pending = final.map((o) => o.id);
       renderNextUp(final);
       updateControls();
-      timer = setTimeout(() => { ov.hidden = true; }, st.skipping ? 0 : 1100);
+      timer = setTimeout(() => {
+        ov.hidden = true;
+        if (typeof then === 'function') then(); // Patear sin sorteo previo: sortea y patea
+      }, st.skipping ? 0 : 1100);
     };
     const next = () => {
       if (i >= k) {
@@ -502,7 +502,9 @@
     }
     $('#draw-overlay').hidden = true;
     const pre = validPending().map((id) => state.a.find((o) => o.id === id));
-    const picks = pre.length ? pre : pickBalls();
+    // no se patea sin sortear: si no hay pelotas sorteadas, primero corre la cinta
+    if (!pre.length) return drawBalls(launch);
+    const picks = pre;
     const k = picks.length;
     pending = [];
     renderNextUp([]);
@@ -781,7 +783,6 @@
   $('#scrim').addEventListener('click', () => setDrawer(null));
 
   $('#btn-launch').addEventListener('click', launch);
-  $('#btn-draw').addEventListener('click', drawBalls);
   document.addEventListener('keydown', (e) => {
     if (drawState && ['Enter', 'Escape', ' '].includes(e.key)) {
       e.preventDefault();
@@ -808,10 +809,6 @@
     if (e.code === 'Space' && !typing) {
       e.preventDefault();
       launch();
-    }
-    if (e.key.toLowerCase() === 's' && !typing && !e.ctrlKey && !e.metaKey) {
-      e.preventDefault();
-      drawBalls();
     }
   });
 
