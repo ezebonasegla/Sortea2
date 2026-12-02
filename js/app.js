@@ -12,7 +12,7 @@
     '#38bdf8', '#f472b6', '#fef08a', '#a78bfa', '#fca5a5', '#93c5fd',
   ];
   // Lista por defecto: personas (pelotas A) y equipos (arcos B)
-  const DEFAULT_A = ['Bona', 'Nico', 'Messi', 'Joako', 'Lucho', 'Colocho', 'Lean', 'Bruno', 'Lau Bona', 'Carrega',
+  const DEFAULT_A = ['Bona', 'Nico', 'Messi', 'Joako', 'Lucho', 'Colocho', 'Lean', 'Bruno', 'Brian UY', 'Carrega',
     'Forci', 'Nehue', 'Tomi Giacche', 'Nacho Keyn', 'Harut', 'Mathi', 'Joni', 'Elias David', 'Axel Lombardo',
     'Jaike', 'Rama Palumbo', 'Mati V.', 'Seba', 'Martin Rivas (¿?)'];
   const DEFAULT_B = ['Wolverhampton (1)', 'West Ham (1)', 'Burnley (3)', 'Southampton (4)', 'Middlesbrough (5)',
@@ -50,7 +50,7 @@
   const defaults = () => ({
     ...defaultLists(),
     config: { removeA: true, removeB: true, speed: 0.75, perDrop: 1 },
-    cfgVersion: 2,
+    cfgVersion: 3,
     history: [],
     round: 0,
     colorSeq: 24,
@@ -61,6 +61,13 @@
   if ((state.cfgVersion || 1) < 2) {
     state.config.speed = 0.75;
     state.cfgVersion = 2;
+    save();
+  }
+  // Lau Bona → Brian UY (también para quien ya tenía la lista guardada)
+  if (state.cfgVersion < 3) {
+    for (const o of state.a) if (o.label === 'Lau Bona') o.label = 'Brian UY';
+    for (const h of state.history) if (h.aLabel === 'Lau Bona') h.aLabel = 'Brian UY';
+    state.cfgVersion = 3;
     save();
   }
   function load() {
