@@ -22,7 +22,7 @@ Abrí `index.html` en el navegador (no requiere instalar nada ni servidor).
   - Cerrar arco con gol: el arco recibe una tarjeta roja (puerta corrediza) y las pelotas que choquen rebotan hacia arriba. *Restaurar eliminados* los vuelve a abrir.
   - Velocidad de caída (0.25× a 3×).
   - Pelotas por tiro (1 a 20).
-- **Historial:** copiar, exportar CSV, limpiar. Todo se guarda en `localStorage`.
+- **Historial:** copiar, exportar CSV, limpiar y **descargar una imagen** con quién quedó con qué equipo (escudo y número, ordenada por número). En el celular se abre para compartir directo. Todo se guarda en `localStorage`.
 - **Reiniciar** (arriba, y en Opciones): pide un segundo clic y deja el sorteo en cero: historial vacío, todos los arcos abiertos, todas las pelotas en juego y la ronda en curso cancelada. Las listas de nombres se conservan.
 
 La cancha es cuadrada y tiene la misma forma en celular y en computadora (se escala al espacio disponible). Al señalar o tocar un arco aparece su escudo y nombre en grande.

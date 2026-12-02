@@ -412,6 +412,11 @@
   }
 
   function updateControls() {
+    const exp = $('#btn-export-img-2');
+    if (exp) {
+      exp.hidden = !state.history.length;
+      exp.classList.toggle('done', !!state.history.length && (!activeA().length || !activeB().length));
+    }
     const btn = $('#btn-launch');
     const status = $('#status');
     const a = activeA().length;
@@ -458,6 +463,7 @@
       status.textContent = 'Abrí Opciones y agregá pelotas (A) y arcos (B)';
     } else if (!a || !b) {
       status.innerHTML = `<b>Sorteo terminado</b> · no quedan ${!a ? 'pelotas' : 'arcos'} disponibles`;
+      if (state.history.length) status.insertAdjacentHTML('beforeend', '<br><button class="btn btn-yellow btn-export done" type="button" onclick="document.getElementById(\'btn-export-img\').click()">Descargar imagen de los cruces</button>');
       if (state.b.length && !b) board.emptyMessage = '¡Todos los arcos están cerrados!';
     } else {
       status.innerHTML = `<b>${a}</b> pelota${a === 1 ? '' : 's'} · <b>${b}</b> arco${b === 1 ? '' : 's'} disponibles`;
@@ -1026,6 +1032,107 @@
     if (!state.history.length) return toast('El historial está vacío');
     copy(state.history.map((r) => `#${r.n}\t${r.aLabel}\t→\t${r.bLabel}`).join('\n'));
   });
+  /* ------------------------------------------------------------ imagen para compartir */
+
+  /** Arma una imagen con quién quedó con qué equipo (escudo y número) y la descarga. */
+  async function exportImage(official = true) {
+    if (!state.history.length) return toast('Todavía no hay cruces');
+    try { if (document.fonts && document.fonts.ready) await document.fonts.ready; } catch (e) { /* ignore */ }
+    const C = window.Sortea2Crests;
+    // un renglón por persona (último arco al que entró), ordenado por número del equipo
+    const byPerson = new Map();
+    for (const r of state.history) byPerson.set(r.aId, r);
+    const tagOf = (label) => { const m = String(label).match(/\(([^)]*)\)\s*$/); return m ? m[1] : ''; };
+    const nameOf = (label) => String(label).replace(/\s*\([^)]*\)\s*$/, '');
+    const rows = [...byPerson.values()].sort((a, b) => (parseFloat(tagOf(a.bLabel)) || 0) - (parseFloat(tagOf(b.bLabel)) || 0) || a.bLabel.localeCompare(b.bLabel));
+    const nums = rows.map((r) => parseFloat(tagOf(r.bLabel))).filter(Number.isFinite);
+    const nMin = Math.min(...nums, 0), nMax = Math.max(...nums, 1);
+    const hue = (t) => { const v = parseFloat(t); if (!Number.isFinite(v)) return 50; return 120 * (1 - (nMax > nMin ? (v - nMin) / (nMax - nMin) : 0)); };
+
+    const W = 1080, PAD = 56, HEAD = 230, ROW = 76, FOOT = 90;
+    const H = HEAD + rows.length * ROW + FOOT;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    const DISP = "'Barlow Condensed', Impact, sans-serif";
+    const TXT = "Barlow, Arial, sans-serif";
+    // césped a franjas
+    for (let i = 0, y = 0; y < H; i++, y += 90) { x.fillStyle = i % 2 ? '#2f9e4f' : '#38ad59'; x.fillRect(0, y, W, 90); }
+    x.fillStyle = 'rgba(0,0,0,.18)'; x.fillRect(0, 0, W, H);
+    // encabezado
+    x.fillStyle = '#0d1f14'; x.fillRect(0, 0, W, 170);
+    x.fillStyle = '#ffd400'; x.fillRect(0, 170, W, 8);
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = `italic 900 78px ${DISP}`;
+    x.lineWidth = 8; x.strokeStyle = '#000'; x.strokeText('SORTEO', W / 2, 72);
+    x.fillStyle = '#ffd400'; x.fillText('SORTEO', W / 2, 72);
+    x.font = `600 26px ${TXT}`; x.fillStyle = 'rgba(255,255,255,.8)';
+    const done = !activeA().length || !activeB().length;
+    x.fillText(`${rows.length} cruces · ${new Date().toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })}${done ? '' : ' · parcial'}`, W / 2, 135);
+    // renglones
+    rows.forEach((r, i) => {
+      const y = HEAD + i * ROW;
+      const cy = y + ROW / 2 - 6;
+      x.fillStyle = '#ffffff';
+      x.beginPath(); x.roundRect ? x.roundRect(PAD, y, W - PAD * 2, ROW - 12, 14) : x.rect(PAD, y, W - PAD * 2, ROW - 12); x.fill();
+      x.lineWidth = 3; x.strokeStyle = '#0d1f14'; x.stroke();
+      // pelota de color + persona
+      x.fillStyle = r.color || '#7cc7ff'; x.beginPath(); x.arc(PAD + 34, cy, 17, 0, Math.PI * 2); x.fill(); x.stroke();
+      x.fillStyle = '#fff'; x.beginPath(); x.arc(PAD + 34, cy, 9, 0, Math.PI * 2); x.fill();
+      x.fillStyle = '#111'; x.beginPath(); x.arc(PAD + 34, cy, 4, 0, Math.PI * 2); x.fill();
+      x.textAlign = 'left'; x.fillStyle = '#0d1f14';
+      x.font = `900 34px ${DISP}`;
+      const fit = (t, max) => { while (t.length > 1 && x.measureText(t).width > max) t = t.slice(0, -2) + '…'; return t; };
+      x.fillText(fit(r.aLabel.toUpperCase(), 330), PAD + 64, cy + 1);
+      // flecha
+      x.fillStyle = '#2f9e4f'; x.font = `900 34px ${DISP}`; x.textAlign = 'center'; x.fillText('→', PAD + 420, cy);
+      // escudo + equipo
+      if (C) { const cr = C.crestFor(r.bLabel); C.drawCrest(x, official ? cr : { ...cr, img: null }, PAD + 478, cy, 44); }
+      x.textAlign = 'left'; x.fillStyle = '#0d1f14'; x.font = `800 30px ${DISP}`;
+      x.fillText(fit(nameOf(r.bLabel).toUpperCase(), 330), PAD + 512, cy + 1);
+      // número del equipo, de verde a rojo
+      const tag = tagOf(r.bLabel);
+      if (tag) {
+        const bx = W - PAD - 84;
+        x.fillStyle = `hsl(${hue(tag)}, 85%, 46%)`;
+        x.beginPath(); x.roundRect ? x.roundRect(bx, y + 9, 70, ROW - 30, 10) : x.rect(bx, y + 9, 70, ROW - 30); x.fill();
+        x.lineWidth = 3; x.strokeStyle = '#0d1f14'; x.stroke();
+        x.textAlign = 'center'; x.font = `900 38px ${DISP}`;
+        x.lineWidth = 5; x.strokeText(tag, bx + 35, cy + 2);
+        x.fillStyle = '#fff'; x.fillText(tag, bx + 35, cy + 2);
+      }
+    });
+    x.textAlign = 'center'; x.fillStyle = 'rgba(255,255,255,.85)'; x.font = `800 24px ${DISP}`;
+    x.fillText('SORTEA2', W / 2, H - FOOT / 2);
+
+    const name = `sorteo-${new Date().toISOString().slice(0, 10)}.png`;
+    const share = (blob) => {
+      const file = new File([blob], name, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
+        navigator.share({ files: [file], title: 'Sorteo' }).catch(() => {});
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      toast('Imagen descargada');
+    };
+    try {
+      c.toBlob((blob) => (blob ? share(blob) : toast('No se pudo generar la imagen')), 'image/png');
+    } catch (e) {
+      // el navegador bloqueó usar las imágenes de los escudos (por ejemplo, abriendo el archivo local):
+      // se arma igual con los escudos dibujados
+      if (official) return exportImage(false);
+      toast('No se pudo generar la imagen en este navegador');
+    }
+  }
+  $('#btn-export-img').addEventListener('click', () => exportImage());
+  $('#btn-export-img-2').addEventListener('click', () => exportImage());
+
   $('#btn-csv').addEventListener('click', () => {
     if (!state.history.length) return toast('El historial está vacío');
     const q = (s) => `"${String(s).replace(/"/g, '""')}"`;

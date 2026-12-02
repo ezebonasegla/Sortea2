@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,800;0,900;1,900&family=Barlow:wght@400;500;600;700&display=swap" />
-  <link rel="stylesheet" href="css/styles.css?v=202612021449" />
+  <link rel="stylesheet" href="css/styles.css?v=202612021528" />
 </head>
 <body>
   <!-- ======================= Marcador ======================= -->
@@ -104,6 +104,7 @@
         <h2>Goles</h2>
         <span class="muted" id="side-count"></span>
       </div>
+      <button class="btn btn-yellow btn-export" id="btn-export-img-2" hidden><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/></svg><span>Descargar imagen</span></button>
       <ol class="history side-goals" id="side-history"></ol>
     </aside>
   </main>
@@ -229,6 +230,7 @@
         <p class="muted" id="history-count"></p>
       </div>
       <div class="drawer-tools">
+        <button class="icon-btn" id="btn-export-img" title="Descargar imagen con los cruces"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/></svg></button>
         <button class="icon-btn" id="btn-copy-history" title="Copiar historial"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button>
         <button class="icon-btn" id="btn-csv" title="Descargar CSV"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></button>
         <button class="icon-btn" id="btn-clear-history" title="Limpiar historial"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
@@ -309,9 +311,9 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/crests-data.js?v=202612021449"></script>
-  <script src="js/crests.js?v=202612021449"></script>
-  <script src="js/board.js?v=202612021449"></script>
-  <script src="js/app.js?v=202612021449"></script>
+  <script src="js/crests-data.js?v=202612021528"></script>
+  <script src="js/crests.js?v=202612021528"></script>
+  <script src="js/board.js?v=202612021528"></script>
+  <script src="js/app.js?v=202612021528"></script>
 </body>
 </html>

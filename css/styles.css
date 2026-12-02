@@ -742,3 +742,8 @@ input[type=range] { width: 100%; accent-color: var(--grass); height: 26px; }
 
 .crest-btn { padding: 0; border: 0; background: transparent; display: inline-grid; place-items: center; border-radius: 6px; cursor: pointer; }
 .crest-btn:hover { outline: 2px solid var(--yellow); outline-offset: 2px; }
+
+.btn-export { width: 100%; height: 46px; font-size: 18px; }
+.btn-export.done { animation: pulseBtn 1.4s ease-in-out infinite; }
+@keyframes pulseBtn { 50% { box-shadow: 0 3px 0 var(--ink), 0 0 0 6px rgba(255,212,0,.35); } }
+.stage-status .btn-export { width: auto; height: 36px; font-size: 15px; margin-top: 8px; }
