@@ -747,3 +747,6 @@ input[type=range] { width: 100%; accent-color: var(--grass); height: 26px; }
 .btn-export.done { animation: pulseBtn 1.4s ease-in-out infinite; }
 @keyframes pulseBtn { 50% { box-shadow: 0 3px 0 var(--ink), 0 0 0 6px rgba(255,212,0,.35); } }
 .stage-status .btn-export { width: auto; height: 36px; font-size: 15px; margin-top: 8px; }
+
+/* nombres más livianos para que se lean mejor */
+.combo-item strong, .goal-list strong, .aim-name, .r-card .r-name, .slot-tip strong { font-weight: 700 !important; }

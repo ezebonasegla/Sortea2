@@ -1538,11 +1538,11 @@
       const name = String(g.label);
       ctx.save();
       let fs = w >= 90 ? 24 : clamp(Math.round(w * 0.42), 16, 24);
-      ctx.font = `900 ${fs}px ${T.display}`;
+      ctx.font = `700 ${fs}px ${T.display}`;
       const limit = w >= 90 ? w - 16 : room - 12;
       while (fs > 12 && ctx.measureText(name).width > limit) {
         fs--;
-        ctx.font = `900 ${fs}px ${T.display}`;
+        ctx.font = `700 ${fs}px ${T.display}`;
       }
       const text = fitText(ctx, name, limit);
       const tw = ctx.measureText(text).width;

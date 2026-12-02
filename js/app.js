@@ -14,7 +14,7 @@
   // Lista por defecto: personas (pelotas A) y equipos (arcos B)
   const DEFAULT_A = ['Bona', 'Nico', 'Messi', 'Joako', 'Lucho', 'Colocho', 'Lean', 'Bruno', 'Brian UY', 'Carrega',
     'Forci', 'Nehue', 'Tomi Giacche', 'Nacho Keyn', 'Harut', 'Mathi', 'Joni', 'Elias David', 'Axel Lombardo',
-    'Jaike', 'Rama Palumbo', 'Mati V.', 'Seba', 'Martin Rivas (¿?)'];
+    'Jaike', 'Rama Palumbo', 'Mati V.', 'Seba', 'Martin Rivas'];
   const DEFAULT_B = ['Wolverhampton (1)', 'West Ham (1)', 'Burnley (3)', 'Southampton (4)', 'Middlesbrough (5)',
     'Sheffield United (5)', 'Watford (5)', 'Norwich City (5)', 'Derby County (9)', 'Birmingham City (9)',
     'Stoke City (9)', 'Swansea City (9)', 'Millwall (9)', 'Wrexham (9)', 'Bristol City (15)',
@@ -50,7 +50,7 @@
   const defaults = () => ({
     ...defaultLists(),
     config: { removeA: true, removeB: true, speed: 0.75, perDrop: 1 },
-    cfgVersion: 3,
+    cfgVersion: 4,
     history: [],
     round: 0,
     colorSeq: 24,
@@ -68,6 +68,14 @@
     for (const o of state.a) if (o.label === 'Lau Bona') o.label = 'Brian UY';
     for (const h of state.history) if (h.aLabel === 'Lau Bona') h.aLabel = 'Brian UY';
     state.cfgVersion = 3;
+    save();
+  }
+  // Martin Rivas sin los signos de pregunta
+  if (state.cfgVersion < 4) {
+    const fix = (l) => (/^Martin Rivas\s*\(¿\?\)$/.test(l) ? 'Martin Rivas' : l);
+    for (const o of state.a) o.label = fix(o.label);
+    for (const h of state.history) h.aLabel = fix(h.aLabel);
+    state.cfgVersion = 4;
     save();
   }
   function load() {
@@ -1081,14 +1089,14 @@
       x.fillStyle = '#fff'; x.beginPath(); x.arc(PAD + 34, cy, 9, 0, Math.PI * 2); x.fill();
       x.fillStyle = '#111'; x.beginPath(); x.arc(PAD + 34, cy, 4, 0, Math.PI * 2); x.fill();
       x.textAlign = 'left'; x.fillStyle = '#0d1f14';
-      x.font = `900 34px ${DISP}`;
+      x.font = `600 34px ${DISP}`;
       const fit = (t, max) => { while (t.length > 1 && x.measureText(t).width > max) t = t.slice(0, -2) + '…'; return t; };
       x.fillText(fit(r.aLabel.toUpperCase(), 330), PAD + 64, cy + 1);
       // flecha
       x.fillStyle = '#2f9e4f'; x.font = `900 34px ${DISP}`; x.textAlign = 'center'; x.fillText('→', PAD + 420, cy);
       // escudo + equipo
       if (C) { const cr = C.crestFor(r.bLabel); C.drawCrest(x, official ? cr : { ...cr, img: null }, PAD + 478, cy, 44); }
-      x.textAlign = 'left'; x.fillStyle = '#0d1f14'; x.font = `800 30px ${DISP}`;
+      x.textAlign = 'left'; x.fillStyle = '#0d1f14'; x.font = `600 30px ${DISP}`;
       x.fillText(fit(nameOf(r.bLabel).toUpperCase(), 330), PAD + 512, cy + 1);
       // número del equipo, de verde a rojo
       const tag = tagOf(r.bLabel);
